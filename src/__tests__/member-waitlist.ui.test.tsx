@@ -72,7 +72,7 @@ afterEach(() => {
 describe("PR #23 - Member Waitlist Page UI (/member/fila)", () => {
   it("1. renderiza painel do membro sem seletor de outro profissional", async () => {
     global.fetch = vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/admin/waitlist") return jsonResponse(openResponse);
+      if (url === "/api/member/waitlist") return jsonResponse(openResponse);
       return jsonResponse({});
     });
 
@@ -232,5 +232,118 @@ describe("PR #23 - Member Waitlist Page UI (/member/fila)", () => {
 
     await screen.findByText("Fila Online");
     expect(screen.queryByRole("button", { name: "Não apareceu" })).not.toBeInTheDocument();
+  });
+
+  it("10. G4-01: resposta HTTP antiga fora de ordem não sobrescreve o estado mais recente", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let callIdx = 0;
+    let resolveFirst!: (value: Response) => void;
+
+    global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return jsonResponse({
+        ...openResponse,
+        session: {
+          ...openResponse.session,
+          entries: [
+            {
+              ...openResponse.session.entries[0],
+              id: "entry-new",
+              customerName: "Cliente Mais Recente",
+            },
+          ],
+        },
+      });
+    });
+
+    render(<MemberWaitlistPage />);
+
+    // Dispara polling de 15s enquanto a primeira requisição ainda está pendente
+    await vi.advanceTimersByTimeAsync(15050);
+    expect(await screen.findByText("Cliente Mais Recente")).toBeInTheDocument();
+
+    // Agora a primeira requisição antiga resolve com Lucas Lima — não pode sobrescrever
+    resolveFirst(await jsonResponse(openResponse));
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(screen.getByText("Cliente Mais Recente")).toBeInTheDocument();
+    expect(screen.queryByText("Lucas Lima")).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("11. G4-02: resposta HTTP 200 com payload inválido exibe erro e não simula fila vazia", async () => {
+    global.fetch = vi.fn().mockImplementation(() => jsonResponse({ invalidPayload: true }));
+
+    render(<MemberWaitlistPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Resposta inválida ao carregar a fila.");
+    expect(screen.queryByText("Fila Fechada / Pausada")).not.toBeInTheDocument();
+  });
+
+  it("12. FIX-G4.1-01 (A-D): rejeita entries=[null], entries=[{}], status inválido e campo obrigatório ausente", async () => {
+    const invalidPayloads = [
+      { currentMemberId: "member-1", session: { id: "s1", status: "OPEN", entries: [null] }, summary: { total: 1, waiting: 1 } },
+      { currentMemberId: "member-1", session: { id: "s1", status: "OPEN", entries: [{}] }, summary: { total: 1, waiting: 1 } },
+      {
+        currentMemberId: "member-1",
+        session: {
+          id: "s1",
+          status: "OPEN",
+          entries: [{ ...openResponse.session.entries[0], status: "INVALID_STATUS" }],
+        },
+        summary: { total: 1, waiting: 1 },
+      },
+      {
+        currentMemberId: "member-1",
+        session: {
+          id: "s1",
+          status: "OPEN",
+          entries: [{ customerName: "Sem ID", maskedPhone: "****-0000", serviceName: null, preferredMemberName: null, queueNumber: 1, currentPosition: 1, status: "WAITING", joinedAt: "2026-12-03T12:00:00Z" }],
+        },
+        summary: { total: 1, waiting: 1 },
+      },
+    ];
+
+    for (const bad of invalidPayloads) {
+      global.fetch = vi.fn().mockImplementation(() => jsonResponse(bad));
+      const { unmount } = render(<MemberWaitlistPage />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Resposta inválida ao carregar a fila.");
+      expect(screen.queryByRole("button", { name: "Chamar próximo para mim" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Fila Fechada / Pausada")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("13. FIX-G4.1-01 (E-F): preserva session=null como vazio válido e recupera após payload inválido", async () => {
+    // E: resposta vazia válida
+    global.fetch = vi.fn().mockImplementation(() =>
+      jsonResponse({ currentMemberId: "member-1", session: null, summary: { total: 0, waiting: 0 } })
+    );
+    const { unmount } = render(<MemberWaitlistPage />);
+    expect(await screen.findByText("Fila fechada ou pausada")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    unmount();
+
+    // F: recuperação após payload inválido via "Tentar novamente"
+    let attempt = 0;
+    global.fetch = vi.fn().mockImplementation(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return jsonResponse({ currentMemberId: "member-1", session: { id: "s1", status: "OPEN", entries: [null] }, summary: { total: 1, waiting: 1 } });
+      }
+      return jsonResponse(openResponse);
+    });
+
+    render(<MemberWaitlistPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Resposta inválida ao carregar a fila.");
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Lucas Lima")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

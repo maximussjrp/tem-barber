@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Dialog } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/Button";
 import {
   CategoryNode,
   ClientFinancialRoutine,
   createRoutineClient,
   endDateToMonth,
+  findCategoryById,
   getCurrentCivilMonth,
+  getPayableLeafCategories,
   monthToEndDate,
   monthToStartDate,
   RecurringExpensePreset,
@@ -17,8 +22,9 @@ import {
 export interface RoutineConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
-  preset: RecurringExpensePreset;
-  category: CategoryNode | null;
+  preset?: RecurringExpensePreset | null;
+  category?: CategoryNode | null;
+  categories?: CategoryNode[];
   routineToEdit?: ClientFinancialRoutine | null;
   onSuccess: () => void;
 }
@@ -26,18 +32,37 @@ export interface RoutineConfigModalProps {
 export function RoutineConfigModal({
   isOpen,
   onClose,
-  preset,
-  category,
+  preset = null,
+  category = null,
+  categories = [],
   routineToEdit,
   onSuccess,
 }: RoutineConfigModalProps) {
   const isEditing = Boolean(routineToEdit);
+  const isCustomCreate = !isEditing && !preset;
   const submitLockRef = useRef(false);
 
-  const [title, setTitle] = useState(() => (routineToEdit ? routineToEdit.title : preset.name));
-  const [amountMode, setAmountMode] = useState<"FIXED" | "VARIABLE">(() =>
-    routineToEdit ? routineToEdit.amountMode : preset.suggestedAmountMode
+  const payableCategories = useMemo(
+    () => getPayableLeafCategories(categories),
+    [categories]
   );
+
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() => {
+    if (routineToEdit) return routineToEdit.categoryId;
+    if (category?.id) return category.id;
+    return "";
+  });
+
+  const [title, setTitle] = useState(() => {
+    if (routineToEdit) return routineToEdit.title;
+    return preset ? preset.name : "";
+  });
+
+  const [amountMode, setAmountMode] = useState<"FIXED" | "VARIABLE">(() => {
+    if (routineToEdit) return routineToEdit.amountMode;
+    return preset ? preset.suggestedAmountMode : "FIXED";
+  });
+
   const [baseAmount, setBaseAmount] = useState(() =>
     routineToEdit?.baseAmount ? String(routineToEdit.baseAmount) : ""
   );
@@ -61,13 +86,41 @@ export function RoutineConfigModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const resolvedEditCategory = useMemo(() => {
+    if (!routineToEdit) return null;
+    const fromTree = findCategoryById(categories, routineToEdit.categoryId);
+    if (fromTree) return fromTree;
+    if (routineToEdit.category) {
+      return {
+        id: routineToEdit.category.id,
+        code: routineToEdit.category.code,
+        name: routineToEdit.category.name,
+        isActive: true,
+      };
+    }
+    return null;
+  }, [routineToEdit, categories]);
+
   if (!isOpen) return null;
+
+  const modalTitle = isEditing
+    ? preset
+      ? `Editar Rotina — ${preset.name}`
+      : `Editar Rotina — ${routineToEdit?.title}`
+    : preset
+      ? `Configurar Conta — ${preset.name}`
+      : "Nova Conta Recorrente";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitLockRef.current) return;
 
     setErrorMessage(null);
+
+    if (isCustomCreate && !selectedCategoryId) {
+      setErrorMessage("Selecione uma categoria financeira.");
+      return;
+    }
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
@@ -124,7 +177,8 @@ export function RoutineConfigModal({
           notes: notes.trim() || null,
         });
       } else {
-        if (!category) {
+        const targetCategoryId = isCustomCreate ? selectedCategoryId : category?.id;
+        if (!targetCategoryId) {
           setErrorMessage("Categoria financeira indisponível.");
           setIsSubmitting(false);
           submitLockRef.current = false;
@@ -132,7 +186,7 @@ export function RoutineConfigModal({
         }
 
         await createRoutineClient({
-          categoryId: category.id,
+          categoryId: targetCategoryId,
           title: trimmedTitle,
           kind: "PAYABLE",
           amountMode,
@@ -159,155 +213,239 @@ export function RoutineConfigModal({
     }
   };
 
-  return (
-    <div
-      aria-modal="true"
-      role="dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-    >
-      <div className="w-full max-w-lg rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-6 shadow-xl space-y-5 text-[var(--text-primary)]">
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-          <h2 className="text-lg font-bold">
-            {isEditing ? `Editar Rotina — ${preset.name}` : `Configurar Conta — ${preset.name}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors text-sm font-medium"
-          >
-            Fechar
-          </button>
-        </div>
+  const handleSafeClose = () => {
+    if (isSubmitting || submitLockRef.current) return;
+    onClose();
+  };
 
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleSafeClose}
+      title={modalTitle}
+      isCritical={isSubmitting}
+      className="max-w-lg"
+      footer={
+        <div className="flex items-center justify-end gap-3 w-full">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleSafeClose}
+            disabled={isSubmitting}
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="routine-config-form"
+            variant="primary"
+            size="sm"
+            isLoading={isSubmitting}
+            disabled={isSubmitting || (isCustomCreate && payableCategories.length === 0)}
+          >
+            {isSubmitting ? "Salvando..." : isEditing ? "Salvar Alterações" : "Criar Rotina"}
+          </Button>
+        </div>
+      }
+    >
+      <form
+        id="routine-config-form"
+        noValidate
+        onSubmit={handleSubmit}
+        className="space-y-4 text-[var(--text-primary)]"
+      >
         {errorMessage && (
-          <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-red-400 text-xs leading-relaxed">
+          <div
+            role="alert"
+            className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-red-400 text-xs leading-relaxed"
+          >
             {errorMessage}
           </div>
         )}
 
-        <form noValidate onSubmit={handleSubmit} className="space-y-4">
+        {/* Categoria Financeira */}
+        {isCustomCreate ? (
           <div>
-            <label className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-              Nome da conta
+            <label
+              htmlFor="routine-category-select"
+              className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+            >
+              Categoria financeira
+            </label>
+            {payableCategories.length === 0 ? (
+              <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs space-y-1.5">
+                <p>Nenhuma categoria de despesa ativa disponível para vínculo.</p>
+                <Link
+                  href="/admin/financeiro/categorias"
+                  className="inline-block font-semibold underline text-amber-400 hover:text-amber-300"
+                >
+                  Ir para o cadastro de categorias
+                </Link>
+              </div>
+            ) : (
+              <select
+                id="routine-category-select"
+                value={selectedCategoryId}
+                onChange={(e) => setSelectedCategoryId(e.target.value)}
+                className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+                required
+              >
+                <option value="">Selecione uma categoria...</option>
+                {payableCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.code} — {cat.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        ) : (
+          <div>
+            <span className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
+              Categoria financeira
+            </span>
+            <div className="px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)]/60 text-[var(--text-secondary)]">
+              {isEditing
+                ? resolvedEditCategory
+                  ? `${resolvedEditCategory.code} — ${resolvedEditCategory.name}${
+                      "isActive" in resolvedEditCategory && !resolvedEditCategory.isActive
+                        ? " (Inativa)"
+                        : ""
+                    }`
+                  : "Categoria não localizada no catálogo atual"
+                : category
+                  ? `${category.code} — ${category.name}`
+                  : preset
+                    ? `${preset.code} — ${preset.name}`
+                    : "Categoria indisponível"}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="routine-title-input"
+            className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+          >
+            Nome da conta
+          </label>
+          <input
+            id="routine-title-input"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={isCustomCreate ? "Ex: Monitoramento de Segurança" : "Ex: Aluguel da Barbearia"}
+            className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+            required
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="routine-amount-mode-select"
+              className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+            >
+              Tipo de valor
+            </label>
+            <select
+              id="routine-amount-mode-select"
+              value={amountMode}
+              onChange={(e) => setAmountMode(e.target.value as "FIXED" | "VARIABLE")}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+            >
+              <option value="FIXED">Fixa (valor recorrente exato)</option>
+              <option value="VARIABLE">Variável (valor estimado)</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="routine-base-amount-input"
+              className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+            >
+              {amountMode === "FIXED" ? "Valor mensal (R$)" : "Valor estimado (R$)"}
             </label>
             <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex: Aluguel da Barbearia"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
+              id="routine-base-amount-input"
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={baseAmount}
+              onChange={(e) => setBaseAmount(e.target.value)}
+              placeholder="0,00"
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+              required
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label
+              htmlFor="routine-due-day-input"
+              className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+            >
+              Dia de vencimento
+            </label>
+            <input
+              id="routine-due-day-input"
+              type="number"
+              min="1"
+              max="31"
+              value={dueDay}
+              onChange={(e) => setDueDay(Number(e.target.value))}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
               required
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-                Tipo de valor
-              </label>
-              <select
-                value={amountMode}
-                onChange={(e) => setAmountMode(e.target.value as "FIXED" | "VARIABLE")}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
-              >
-                <option value="FIXED">Fixa (valor recorrente exato)</option>
-                <option value="VARIABLE">Variável (valor estimado)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-                {amountMode === "FIXED" ? "Valor mensal (R$)" : "Valor estimado (R$)"}
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={baseAmount}
-                onChange={(e) => setBaseAmount(e.target.value)}
-                placeholder="0,00"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-                Dia de vencimento
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="31"
-                value={dueDay}
-                onChange={(e) => setDueDay(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor="startMonth-input" className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-                Mês inicial
-              </label>
-              <input
-                id="startMonth-input"
-                type="month"
-                value={startMonth}
-                onChange={(e) => setStartMonth(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor="endMonth-input" className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-                Mês final (opcional)
-              </label>
-              <input
-                id="endMonth-input"
-                type="month"
-                value={endMonth}
-                onChange={(e) => setEndMonth(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500"
-              />
-            </div>
-          </div>
-
           <div>
-            <label className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
-              Observações (opcional)
+            <label htmlFor="startMonth-input" className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
+              Mês inicial
             </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Anotações adicionais..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-amber-500 resize-none"
+            <input
+              id="startMonth-input"
+              type="month"
+              value={startMonth}
+              onChange={(e) => setStartMonth(e.target.value)}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+              required
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--border-subtle)]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors rounded-lg border border-[var(--border-subtle)]"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-medium text-black bg-amber-500 hover:bg-amber-400 transition-colors rounded-lg font-semibold disabled:opacity-50"
-            >
-              {isSubmitting ? "Salvando..." : isEditing ? "Salvar Alterações" : "Criar Rotina"}
-            </button>
+          <div>
+            <label htmlFor="endMonth-input" className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]">
+              Mês final (opcional)
+            </label>
+            <input
+              id="endMonth-input"
+              type="month"
+              value={endMonth}
+              onChange={(e) => setEndMonth(e.target.value)}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)]"
+            />
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="routine-notes-input"
+            className="block text-xs font-semibold mb-1 text-[var(--text-secondary)]"
+          >
+            Observações (opcional)
+          </label>
+          <textarea
+            id="routine-notes-input"
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Anotações adicionais..."
+            className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)] resize-none"
+          />
+        </div>
+      </form>
+    </Dialog>
   );
 }

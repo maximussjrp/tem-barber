@@ -9,7 +9,14 @@ import {
   type CheckoutMode,
 } from "@/lib/operations/member-checkout";
 import { OperationalError } from "@/lib/operations/comandas";
-import { PaymentMethod } from "@prisma/client";
+import { PaymentMethod, Prisma } from "@prisma/client";
+
+function isUniqueConstraintError(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+    return true;
+  }
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "P2002";
+}
 
 /**
  * GET /api/member/agenda/[id]/checkout
@@ -131,6 +138,70 @@ export async function POST(
         { status: err.status }
       );
     }
+
+    if (isUniqueConstraintError(err)) {
+      try {
+        const context = await prisma.$transaction((tx) =>
+          getMemberCheckoutContext(tx, id, data!.barbershopId, data!.memberId)
+        );
+
+        const isPayNowCompleted =
+          mode === "pay_now" &&
+          context.operationalState === "COMPLETED" &&
+          context.comanda.status === "CLOSED" &&
+          Number(context.comanda.remainingTotal) <= 0 &&
+          context.payments.length > 0 &&
+          Number(context.comanda.paidTotal) >= Number(context.comanda.total);
+
+        if (isPayNowCompleted) {
+          return NextResponse.json({
+            success: true,
+            comanda: context.comanda,
+            mode,
+            idempotent: true,
+            message: "Atendimento finalizado e pagamento registrado.",
+          });
+        }
+
+        const isLeaveForCashCompleted =
+          mode === "leave_for_cash" &&
+          (context.operationalState === "AWAITING_PAYMENT" ||
+            context.operationalState === "COMPLETED");
+
+        if (isLeaveForCashCompleted) {
+          return NextResponse.json({
+            success: true,
+            comanda: context.comanda,
+            mode,
+            idempotent: true,
+            message: "Atendimento concluído. Pagamento pendente no caixa.",
+          });
+        }
+
+        return NextResponse.json(
+          {
+            error: "CHECKOUT_CONCURRENT_CONFLICT",
+            message: "Finalização em andamento por outra requisição. Atualize ou tente novamente.",
+          },
+          { status: 409 }
+        );
+      } catch (recoveryErr: unknown) {
+        if (recoveryErr instanceof OperationalError) {
+          return NextResponse.json(
+            { error: recoveryErr.code, message: recoveryErr.message },
+            { status: recoveryErr.status }
+          );
+        }
+        return NextResponse.json(
+          {
+            error: "CHECKOUT_CONCURRENT_CONFLICT",
+            message: "Finalização em andamento por outra requisição. Tente novamente.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     console.error("[checkout POST]", err);
     return NextResponse.json({ error: "Erro ao finalizar atendimento." }, { status: 500 });
   }

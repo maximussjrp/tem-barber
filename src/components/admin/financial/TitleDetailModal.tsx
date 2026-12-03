@@ -381,7 +381,7 @@ export function TitleDetailModal({
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex border-b border-[var(--border-subtle)]">
+          <div className="flex overflow-x-auto border-b border-[var(--border-subtle)]">
             <button
               type="button"
               onClick={() => {
@@ -588,18 +588,47 @@ export function TitleDetailModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                <div className="space-y-1.5 min-w-0">
+                  <label
+                    htmlFor="title-settle-date-input"
+                    className="text-xs font-bold uppercase tracking-widest text-[var(--text-muted)]"
+                  >
                     {detail.kind === "PAYABLE" ? "Data do Pagamento *" : "Data do Recebimento *"}
                   </label>
                   <input
+                    id="title-settle-date-input"
                     type="date"
                     required
                     max={todayIsoBR()}
                     value={settleDate}
-                    onChange={(e) => setSettleDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-emerald-500"
+                    onChange={(e) => {
+                      setActionError("");
+                      setSettleDate(e.target.value);
+                    }}
+                    className="w-full min-w-0 max-w-full min-h-[44px] box-border px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-sm text-[var(--text-primary)] [color-scheme:dark] focus:outline-none focus:border-emerald-500"
                   />
+                  {(!settleDate || settleDate > todayIsoBR()) && (
+                    <div role="alert" className="text-xs text-red-400 space-y-1 pt-1">
+                      <p>
+                        {!settleDate
+                          ? detail.kind === "PAYABLE"
+                            ? "Informe a data do pagamento."
+                            : "Informe a data do recebimento."
+                          : "A data da baixa não pode ser futura."}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          setActionError("");
+                          setSettleDate(todayIsoBR());
+                        }}
+                        className="text-xs font-semibold text-amber-400 hover:underline min-h-[36px] cursor-pointer disabled:opacity-50"
+                      >
+                        Usar data de hoje
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -712,8 +741,8 @@ export function TitleDetailModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isPending}
-                  className="px-4 py-2 text-xs font-bold rounded-lg bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50"
+                  disabled={isPending || !settleDate || settleDate > todayIsoBR()}
+                  className="px-4 py-2 text-xs font-bold rounded-lg bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50 min-h-[44px]"
                 >
                   {isPending ? "Efetuando Baixa..." : "Confirmar Baixa"}
                 </button>

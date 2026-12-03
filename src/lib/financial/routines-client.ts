@@ -1,4 +1,5 @@
 import { todayIsoBR } from "@/lib/time-utils";
+import { PAYABLE_CLASSIFICATIONS } from "./accounts-client";
 
 export interface CategoryNode {
   id: string;
@@ -84,6 +85,8 @@ export const RECURRING_EXPENSE_PRESETS: RecurringExpensePreset[] = [
   },
 ];
 
+export const PRESET_CATEGORY_CODES = new Set(RECURRING_EXPENSE_PRESETS.map((p) => p.code));
+
 export function findCategoryByCode(tree: CategoryNode[], code: string): CategoryNode | null {
   if (!Array.isArray(tree)) return null;
   for (const node of tree) {
@@ -96,6 +99,39 @@ export function findCategoryByCode(tree: CategoryNode[], code: string): Category
     }
   }
   return null;
+}
+
+export function findCategoryById(tree: CategoryNode[], id: string): CategoryNode | null {
+  if (!Array.isArray(tree) || !id) return null;
+  for (const node of tree) {
+    if (node.id === id) {
+      return node;
+    }
+    if (node.children && node.children.length > 0) {
+      const found = findCategoryById(node.children, id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function getPayableLeafCategories(tree: CategoryNode[]): CategoryNode[] {
+  if (!Array.isArray(tree)) return [];
+  const result: CategoryNode[] = [];
+
+  function traverse(nodes: CategoryNode[]) {
+    for (const node of nodes) {
+      if (node.isActive && node.isLeaf && PAYABLE_CLASSIFICATIONS.includes(node.classification)) {
+        result.push(node);
+      }
+      if (node.children && node.children.length > 0) {
+        traverse(node.children);
+      }
+    }
+  }
+
+  traverse(tree);
+  return result.sort((a, b) => a.code.localeCompare(b.code));
 }
 
 export function monthToStartDate(yearMonth: string): string {

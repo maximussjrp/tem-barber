@@ -4,12 +4,14 @@ import React from "react";
 import {
   CategoryNode,
   ClientFinancialRoutine,
+  findCategoryById,
   RecurringExpensePreset,
 } from "@/lib/financial/routines-client";
 
 export interface RecurringExpenseCardProps {
   preset: RecurringExpensePreset;
   category: CategoryNode | null;
+  categories?: CategoryNode[];
   routines: ClientFinancialRoutine[];
   onConfigureNew: () => void;
   onEditRoutine: (routine: ClientFinancialRoutine) => void;
@@ -37,6 +39,7 @@ function formatDate(dateStr?: string | null): string {
 export function RecurringExpenseCard({
   preset,
   category,
+  categories,
   routines,
   onConfigureNew,
   onEditRoutine,
@@ -105,6 +108,8 @@ export function RecurringExpenseCard({
             {routines.map((routine) => {
               const startDisplay = routine.startDateCivil || routine.startDate;
               const endDisplay = routine.endDateCivil !== undefined ? routine.endDateCivil : routine.endDate;
+              const catalogCat = categories ? findCategoryById(categories, routine.categoryId) : category;
+              const isRoutineCategoryMissingOrInactive = !catalogCat || !catalogCat.isActive;
 
               return (
                 <div
@@ -130,6 +135,14 @@ export function RecurringExpenseCard({
                       </span>
                     </div>
                   </div>
+
+                  {isRoutineCategoryMissingOrInactive && (
+                    <div>
+                      <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-red-500/10 text-red-400 border border-red-500/20 font-medium">
+                        Categoria ausente ou inativa
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                     <span>{formatCurrency(routine.baseAmount)}</span>

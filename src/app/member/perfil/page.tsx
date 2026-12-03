@@ -3,6 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { PushNotificationControl } from "@/components/push/PushNotificationControl";
+import { Header } from "@/components/ui/Header";
+import { PageShell } from "@/components/ui/AppShell";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
+import { Divider } from "@/components/ui/Divider";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface MemberProfile {
   id: string;
@@ -243,219 +251,248 @@ export default function PerfilPage() {
 
   if (loading) {
     return (
-      <div className="p-8 max-w-xl mx-auto space-y-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-16 rounded-xl bg-stone-900/40 animate-pulse" />
-        ))}
-      </div>
+      <>
+        <Header
+          title="Meu Perfil"
+          subtitle="Gerencie suas informações, foto e segurança da conta"
+          showMenuButton={false}
+        />
+        <PageShell>
+          <div className="mx-auto max-w-xl space-y-6">
+            <Skeleton className="h-72 w-full rounded-[var(--radius-lg)]" />
+            <Skeleton className="h-56 w-full rounded-[var(--radius-lg)]" />
+          </div>
+        </PageShell>
+      </>
     );
   }
 
   const currentDisplayAvatar = previewUrl || avatarUrl;
+  const roleLabel = ROLE_LABELS[profile?.role ?? ""] ?? profile?.role ?? "";
 
   return (
-    <div className="p-4 md:p-8 max-w-xl mx-auto">
-      {/* Page header */}
-      <div className="mb-8">
-        <h1 className="text-2xl font-serif font-bold text-stone-100">Meu Perfil</h1>
-        <p className="text-stone-500 text-sm mt-1">
-          {profile?.barbershop.name} · {ROLE_LABELS[profile?.role ?? ""] ?? profile?.role}
-        </p>
-      </div>
+    <>
+      <Header
+        title="Meu Perfil"
+        subtitle={
+          profile?.barbershop?.name
+            ? `${profile.barbershop.name}${roleLabel ? ` · ${roleLabel}` : ""}`
+            : roleLabel || undefined
+        }
+        showMenuButton={false}
+        actions={roleLabel ? <Badge variant="brand">{roleLabel}</Badge> : undefined}
+      />
 
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* Avatar */}
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative group">
-            <div className="w-24 h-24 rounded-full border-2 border-stone-700 flex items-center justify-center relative">
-              <Avatar src={currentDisplayAvatar} alt={name} size="2xl" fallbackText={name} />
-              {uploading && (
-                <div className="absolute inset-0 bg-black/60 flex items-center justify-center rounded-full z-10">
-                  <span className="text-white text-xs font-bold">...</span>
+      <PageShell>
+        <div className="mx-auto max-w-xl space-y-6">
+          <Card className="p-5 sm:p-6">
+            <form onSubmit={handleSave} className="space-y-6">
+              {/* Avatar */}
+              <div className="flex flex-col items-center gap-3">
+                <div className="relative group">
+                  <div className="relative flex h-24 w-24 items-center justify-center rounded-full border-2 border-border bg-surface-raised">
+                    <Avatar src={currentDisplayAvatar} alt={name} size="2xl" fallbackText={name} />
+                    {uploading && (
+                      <div className="absolute inset-0 z-10 flex items-center justify-center rounded-full bg-background/75">
+                        <span className="text-xs font-bold text-text-primary">...</span>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    aria-label="Alterar foto"
+                    title="Alterar foto"
+                    className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-50"
+                  >
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                  </button>
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  title="Selecionar foto de perfil"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleAvatarSelected(file);
+                  }}
+                />
+                {Boolean(avatarUrl || previewUrl) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleRemoveAvatar}
+                    disabled={uploading}
+                    className="text-text-muted hover:text-danger"
+                  >
+                    Remover foto
+                  </Button>
+                )}
+              </div>
+
+              <Divider />
+
+              {/* Name */}
+              <Input
+                label="Nome completo"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Seu nome"
+                title="Nome completo"
+              />
+
+              {/* Bio */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium uppercase tracking-wider text-text-secondary">
+                  Bio / Apresentação
+                </label>
+                <textarea
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  rows={4}
+                  placeholder="Conte um pouco sobre você, sua experiência e especialidades..."
+                  title="Bio / Apresentação"
+                  className="w-full resize-none rounded-[var(--radius-md)] border border-border bg-surface-raised px-3.5 py-2.5 text-sm text-text-primary placeholder:text-text-muted transition-colors focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand"
+                />
+                <p className="text-xs text-text-muted">{bio.length}/300 caracteres</p>
+              </div>
+
+              {/* Read-only info */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="Telefone"
+                  type="text"
+                  value={profile?.user.phone ?? ""}
+                  readOnly
+                  title="Telefone"
+                  className="cursor-not-allowed opacity-75"
+                />
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium uppercase tracking-wider text-text-secondary">
+                    Nota média
+                  </label>
+                  <div className="flex h-[42px] items-center gap-1.5 rounded-[var(--radius-md)] border border-border-subtle bg-surface-raised/60 px-3.5">
+                    <span className="font-semibold text-brand">
+                      {profile?.ratingAvg?.toFixed(1) ?? "—"}
+                    </span>
+                    <svg className="h-4 w-4 text-brand" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+
+              {/* Feedback */}
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-[var(--radius-md)] border border-danger/30 bg-danger-subtle px-4 py-3 text-sm text-danger"
+                >
+                  {error}
                 </div>
               )}
-            </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading}
-              className="absolute -bottom-1 -right-1 w-8 h-8 bg-amber-500 hover:bg-amber-400 rounded-full flex items-center justify-center text-stone-950 text-sm font-bold transition-colors disabled:opacity-50"
-              title="Alterar foto"
-            >
-              📷
-            </button>
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            title="Selecionar foto de perfil"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleAvatarSelected(file);
-            }}
-          />
-          {Boolean(avatarUrl || previewUrl) && (
-            <button
-              type="button"
-              onClick={handleRemoveAvatar}
-              disabled={uploading}
-              className="text-xs text-stone-500 hover:text-red-400 transition-colors disabled:opacity-50"
-            >
-              Remover foto
-            </button>
-          )}
-        </div>
+              {success && (
+                <div
+                  role="status"
+                  className="rounded-[var(--radius-md)] border border-success/30 bg-success-subtle px-4 py-3 text-sm text-success"
+                >
+                  Perfil atualizado com sucesso!
+                </div>
+              )}
 
-        {/* Name */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-            Nome completo
-          </label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Seu nome"
-            title="Nome completo"
-            className="w-full bg-stone-950/70 border border-stone-800 rounded-lg px-4 py-3 text-stone-100 focus:border-amber-500/80 focus:outline-none transition-colors"
-          />
-        </div>
+              {/* Submit */}
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                disabled={saving || uploading}
+                isLoading={saving}
+                className="w-full"
+              >
+                {saving ? "Salvando..." : "Salvar alterações"}
+              </Button>
+            </form>
+          </Card>
 
-        {/* Bio */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-            Bio / Apresentação
-          </label>
-          <textarea
-            value={bio}
-            onChange={(e) => setBio(e.target.value)}
-            rows={4}
-            placeholder="Conte um pouco sobre você, sua experiência e especialidades..."
-            title="Bio / Apresentação"
-            className="w-full bg-stone-950/70 border border-stone-800 rounded-lg px-4 py-3 text-stone-100 focus:border-amber-500/80 focus:outline-none transition-colors resize-none text-sm"
-          />
-          <p className="text-xs text-stone-600">{bio.length}/300 caracteres</p>
-        </div>
-
-        {/* Read-only info */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-              Telefone
-            </label>
-            <input
-              type="text"
-              value={profile?.user.phone ?? ""}
-              readOnly
-              title="Telefone"
-              className="w-full bg-stone-900/30 border border-stone-800/50 rounded-lg px-4 py-3 text-stone-500 text-sm cursor-not-allowed"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-              Nota média
-            </label>
-            <div className="bg-stone-900/30 border border-stone-800/50 rounded-lg px-4 py-3 flex items-center gap-1.5">
-              <span className="text-amber-400 font-bold">
-                {profile?.ratingAvg?.toFixed(1) ?? "—"}
-              </span>
-              <span className="text-amber-400 text-sm">★</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Feedback */}
-        {error && (
-          <div className="bg-red-950/40 border border-red-800/50 rounded-lg px-4 py-3 text-sm text-red-400">
-            {error}
-          </div>
-        )}
-        {success && (
-          <div className="bg-emerald-950/40 border border-emerald-800/50 rounded-lg px-4 py-3 text-sm text-emerald-400">
-            ✓ Perfil atualizado com sucesso!
-          </div>
-        )}
-
-        {/* Submit */}
-        <button
-          type="submit"
-          disabled={saving || uploading}
-          className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 font-bold py-3 px-6 rounded-lg transition-colors"
-        >
-          {saving ? "Salvando..." : "Salvar alterações"}
-        </button>
-      </form>
-
-      {/* Alterar Senha */}
-      <div className="mt-8 border-t border-stone-800 pt-6">
-        <h2 className="text-base font-semibold text-stone-100 mb-4">Segurança e Senha</h2>
-        <form onSubmit={handlePasswordSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">Senha atual</label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder="Digite sua senha atual"
-              className="w-full bg-stone-950/70 border border-stone-800 rounded-lg px-4 py-3 text-stone-100 focus:border-amber-500/80 focus:outline-none transition-colors text-sm"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">Nova senha (mínimo 8 dígitos)</label>
-              <input
+          {/* Alterar Senha */}
+          <Card className="p-5 sm:p-6">
+            <h2 className="font-serif text-base font-semibold text-text-primary mb-4">
+              Segurança e Senha
+            </h2>
+            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+              <Input
+                label="Senha atual"
                 type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Mínimo 8 caracteres"
-                className="w-full bg-stone-950/70 border border-stone-800 rounded-lg px-4 py-3 text-stone-100 focus:border-amber-500/80 focus:outline-none transition-colors text-sm"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Digite sua senha atual"
               />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-stone-400">Confirmar nova senha</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repita a nova senha"
-                className="w-full bg-stone-950/70 border border-stone-800 rounded-lg px-4 py-3 text-stone-100 focus:border-amber-500/80 focus:outline-none transition-colors text-sm"
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="Nova senha (mínimo 8 dígitos)"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Mínimo 8 caracteres"
+                />
+                <Input
+                  label="Confirmar nova senha"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repita a nova senha"
+                />
+              </div>
 
-          {passwordError && (
-            <div className="bg-red-950/40 border border-red-800/50 rounded-lg px-4 py-3 text-sm text-red-400">
-              {passwordError}
-            </div>
-          )}
-          {passwordSuccess && (
-            <div className="bg-emerald-950/40 border border-emerald-800/50 rounded-lg px-4 py-3 text-sm text-emerald-400">
-              ✓ Senha alterada com sucesso!
-            </div>
-          )}
+              {passwordError && (
+                <div
+                  role="alert"
+                  className="rounded-[var(--radius-md)] border border-danger/30 bg-danger-subtle px-4 py-3 text-sm text-danger"
+                >
+                  {passwordError}
+                </div>
+              )}
+              {passwordSuccess && (
+                <div
+                  role="status"
+                  className="rounded-[var(--radius-md)] border border-success/30 bg-success-subtle px-4 py-3 text-sm text-success"
+                >
+                  Senha alterada com sucesso!
+                </div>
+              )}
 
-          <button
-            type="submit"
-            disabled={changingPassword}
-            className="w-full sm:w-auto px-6 py-2.5 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold rounded-lg text-sm transition-colors disabled:opacity-50"
-          >
-            {changingPassword ? "Alterando..." : "Atualizar senha"}
-          </button>
-        </form>
-      </div>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={changingPassword}
+                isLoading={changingPassword}
+                className="w-full sm:w-auto"
+              >
+                {changingPassword ? "Alterando..." : "Atualizar senha"}
+              </Button>
+            </form>
+          </Card>
 
-      <div className="mt-8 border-t border-stone-800 pt-6">
-        <h2 className="text-base font-semibold text-stone-100 mb-4">
-          Notificações
-        </h2>
-        <PushNotificationControl />
-      </div>
-    </div>
+          <Card className="p-5 sm:p-6">
+            <h2 className="font-serif text-base font-semibold text-text-primary mb-4">
+              Notificações
+            </h2>
+            <PushNotificationControl />
+          </Card>
+        </div>
+      </PageShell>
+    </>
   );
 }

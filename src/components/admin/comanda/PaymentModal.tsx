@@ -109,6 +109,9 @@ export function PaymentModal({
 
   const modalRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const datePickerSectionRef = useRef<HTMLDivElement>(null);
+  const dateAlertRef = useRef<HTMLDivElement>(null);
+  const wasDateInvalidRef = useRef(false);
   const triggerElementRef = useRef<HTMLElement | null>(null);
   const errorBannerRef = useRef<HTMLDivElement>(null);
   const prevErrorRef = useRef<string | null>(null);
@@ -301,12 +304,27 @@ export function PaymentModal({
   const outstanding = Math.max(0, remainingTotal - appliedTotal);
   const isPartialOrZero = outstanding > 0.009;
 
-  const effectivePaymentDate = paymentDateChoice === "CUSTOM" && customPaymentDate ? customPaymentDate : todayCivilDate;
-  const isDateBackdated = effectivePaymentDate < todayCivilDate;
+  const isCustomDateEmpty = paymentDateChoice === "CUSTOM" && !customPaymentDate;
+  const isCustomDateFuture =
+    paymentDateChoice === "CUSTOM" && Boolean(customPaymentDate) && customPaymentDate > todayCivilDate;
+  const isCustomDateInvalid = isCustomDateEmpty || isCustomDateFuture;
+  const effectivePaymentDate = paymentDateChoice === "CUSTOM" ? customPaymentDate : todayCivilDate;
+  const isDateBackdated = Boolean(effectivePaymentDate) && effectivePaymentDate < todayCivilDate;
   const hasCashPayment = isMixed
     ? mixedPayments.some((p) => p.method === "CASH" && (Number(p.amount) || 0) > 0)
     : singleMethod === "CASH" && (Number(singleAmount) || 0) > 0;
   const isCashBackdateViolation = isDateBackdated && hasCashPayment;
+
+  useEffect(() => {
+    if (isCustomDateInvalid && !wasDateInvalidRef.current) {
+      requestAnimationFrame(() => {
+        if (typeof dateAlertRef.current?.scrollIntoView === "function") {
+          dateAlertRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    }
+    wasDateInvalidRef.current = isCustomDateInvalid;
+  }, [isCustomDateInvalid]);
 
   function addMixedRow() {
     clearErrors();
@@ -1491,7 +1509,7 @@ export function PaymentModal({
                     </div>
 
                     {paymentDateChoice === "CUSTOM" && (
-                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 min-w-0">
                         <label htmlFor="custom-payment-date" className="block text-[11px] font-medium text-[var(--text-secondary)]">
                           Data efetiva do pagamento <span className="text-[var(--danger)]">*</span>
                         </label>
@@ -1505,13 +1523,34 @@ export function PaymentModal({
                             setCustomPaymentDate(e.target.value);
                           }}
                           disabled={busy || !canBackdatePayment}
-                          aria-invalid={invalidField === "custom-payment-date"}
-                          className={`w-full min-h-[44px] bg-[var(--surface)] border rounded-lg px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none ${
-                            invalidField === "custom-payment-date"
+                          aria-invalid={invalidField === "custom-payment-date" || !customPaymentDate || customPaymentDate > todayCivilDate}
+                          className={`w-full min-w-0 max-w-full min-h-[44px] box-border [color-scheme:dark] bg-[var(--surface)] border rounded-lg px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none ${
+                            invalidField === "custom-payment-date" || !customPaymentDate || customPaymentDate > todayCivilDate
                               ? "border-[var(--border-danger)] ring-1 ring-[var(--danger)]"
                               : "border-[var(--border-subtle)] focus:border-[var(--gold)]"
                           }`}
                         />
+                        {isCustomDateInvalid && (
+                          <div ref={dateAlertRef} role="alert" className="text-xs text-[var(--danger)] space-y-1 pt-1">
+                            <p>
+                              {isCustomDateEmpty
+                                ? "Informe a data do recebimento."
+                                : "A data do recebimento não pode ser no futuro."}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                clearErrors();
+                                setCustomPaymentDate(todayCivilDate);
+                                setPaymentDateChoice("TODAY");
+                              }}
+                              className="text-xs font-semibold text-[var(--gold)] hover:underline min-h-[36px] cursor-pointer touch-manipulation disabled:opacity-50"
+                            >
+                              Usar data de hoje
+                            </button>
+                          </div>
+                        )}
                         <p className="text-[11px] text-[var(--text-muted)]">
                           O fluxo de caixa refletirá a data informada. O registro de lançamento no sistema preservará o momento real.
                         </p>
@@ -1520,28 +1559,50 @@ export function PaymentModal({
                   </>
                 ) : (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-[var(--text-secondary)]">
-                        Data do pagamento: <strong className="text-[var(--text-primary)]">Hoje ({formatDateBR(todayCivilDate)})</strong>
+                        Data do pagamento:{" "}
+                        <strong className={isCustomDateInvalid ? "text-[var(--danger)]" : "text-[var(--text-primary)]"}>
+                          {isCustomDateEmpty
+                            ? "Não informada"
+                            : isCustomDateFuture
+                            ? "Data inválida (futura)"
+                            : paymentDateChoice === "CUSTOM" && customPaymentDate !== todayCivilDate
+                            ? formatDateBR(customPaymentDate)
+                            : `Hoje (${formatDateBR(todayCivilDate)})`}
+                        </strong>
                       </span>
                       <button
                         type="button"
-                        onClick={() => setShowSameDayDatePicker((prev) => !prev)}
-                        className="text-xs text-[var(--gold)] hover:underline min-h-[44px] flex items-center cursor-pointer"
+                        onClick={() => {
+                          setShowSameDayDatePicker((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              requestAnimationFrame(() => {
+                                datePickerSectionRef.current?.scrollIntoView({
+                                  behavior: "smooth",
+                                  block: "nearest",
+                                });
+                              });
+                            }
+                            return next;
+                          });
+                        }}
+                        className="text-xs text-[var(--gold)] hover:underline min-h-[44px] flex items-center cursor-pointer touch-manipulation"
                       >
                         {showSameDayDatePicker ? "Ocultar alteração de data" : "Alterar data do recebimento"}
                       </button>
                     </div>
 
                     {showSameDayDatePicker && (
-                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                      <div ref={datePickerSectionRef} className="pt-2 border-t border-[var(--border-subtle)] space-y-2 min-w-0">
                         {!canBackdatePayment ? (
                           <p className="text-xs text-[var(--danger)]">
                             Apenas gerentes e administradores podem alterar a data de recebimento.
                           </p>
                         ) : (
-                          <div>
-                            <label htmlFor="same-day-payment-date" className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          <div className="min-w-0 space-y-1.5">
+                            <label htmlFor="same-day-payment-date" className="block text-[11px] font-medium text-[var(--text-secondary)]">
                               Data efetiva do recebimento
                             </label>
                             <input
@@ -1551,18 +1612,67 @@ export function PaymentModal({
                               value={customPaymentDate}
                               onChange={(e) => {
                                 clearErrors();
-                                setCustomPaymentDate(e.target.value);
-                                if (e.target.value === todayCivilDate) {
+                                const val = e.target.value;
+                                setCustomPaymentDate(val);
+                                if (val === todayCivilDate) {
                                   setPaymentDateChoice("TODAY");
                                 } else {
                                   setPaymentDateChoice("CUSTOM");
                                 }
                               }}
                               disabled={busy}
-                              className="w-full min-h-[44px] bg-[var(--surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--gold)]"
+                              aria-invalid={!customPaymentDate || customPaymentDate > todayCivilDate}
+                              className={`w-full min-w-0 max-w-full min-h-[44px] box-border [color-scheme:dark] bg-[var(--surface)] border rounded-lg px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none ${
+                                !customPaymentDate || customPaymentDate > todayCivilDate
+                                  ? "border-[var(--border-danger)] ring-1 ring-[var(--danger)]"
+                                  : "border-[var(--border-subtle)] focus:border-[var(--gold)]"
+                              }`}
                             />
+                            {isCustomDateInvalid && (
+                              <div ref={dateAlertRef} role="alert" className="text-xs text-[var(--danger)] space-y-1 pt-1">
+                                <p>
+                                  {isCustomDateEmpty
+                                    ? "Informe a data do recebimento."
+                                    : "A data do recebimento não pode ser no futuro."}
+                                </p>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    clearErrors();
+                                    setCustomPaymentDate(todayCivilDate);
+                                    setPaymentDateChoice("TODAY");
+                                  }}
+                                  className="text-xs font-semibold text-[var(--gold)] hover:underline min-h-[36px] cursor-pointer touch-manipulation disabled:opacity-50"
+                                >
+                                  Usar data de hoje
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {!showSameDayDatePicker && isCustomDateInvalid && (
+                      <div ref={dateAlertRef} role="alert" className="pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--danger)] space-y-1">
+                        <p>
+                          {isCustomDateEmpty
+                            ? "Informe a data do recebimento."
+                            : "A data do recebimento não pode ser no futuro."}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            clearErrors();
+                            setCustomPaymentDate(todayCivilDate);
+                            setPaymentDateChoice("TODAY");
+                          }}
+                          className="text-xs font-semibold text-[var(--gold)] hover:underline min-h-[36px] cursor-pointer touch-manipulation disabled:opacity-50"
+                        >
+                          Usar data de hoje
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1618,8 +1728,20 @@ export function PaymentModal({
               {appliedTotal > 0 && (
                 <div className="flex justify-between text-[var(--text-primary)] font-medium pt-1 border-t border-[var(--border-subtle)]">
                   <span>Data do recebimento:</span>
-                  <span className={isDateBackdated ? "text-[var(--gold)] font-bold" : ""}>
-                    {paymentDateChoice === "CUSTOM" && isDateBackdated
+                  <span
+                    className={
+                      isCustomDateInvalid
+                        ? "text-[var(--danger)] font-bold"
+                        : isDateBackdated
+                        ? "text-[var(--gold)] font-bold"
+                        : ""
+                    }
+                  >
+                    {isCustomDateEmpty
+                      ? "Data não informada"
+                      : isCustomDateFuture
+                      ? "Data inválida (futura)"
+                      : paymentDateChoice === "CUSTOM" && isDateBackdated
                       ? `${formatDateBR(customPaymentDate)} (Retroativo)`
                       : `Hoje (${formatDateBR(todayCivilDate)})`}
                   </span>

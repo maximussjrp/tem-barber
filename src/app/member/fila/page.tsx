@@ -1,6 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Header } from "@/components/ui/Header";
+import { PageShell } from "@/components/ui/AppShell";
+import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
+import { Dialog } from "@/components/ui/Dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 type EntryStatus =
   | "WAITING"
@@ -49,6 +58,67 @@ function getErrorMessage(payload: unknown, fallback: string) {
   return fallback;
 }
 
+const VALID_WAITLIST_ENTRY_STATUSES = new Set<EntryStatus>([
+  "WAITING",
+  "CALLED",
+  "FIT_IN_CREATED",
+  "IN_SERVICE",
+  "COMPLETED",
+  "SKIPPED",
+  "NO_SHOW",
+  "MOVED_TO_END",
+  "CANCELED_BY_CUSTOMER",
+  "CANCELED_BY_SHOP",
+  "EXPIRED",
+]);
+
+function isValidWaitlistEntry(entry: unknown): entry is WaitlistEntry {
+  if (!entry || typeof entry !== "object") return false;
+  const e = entry as Record<string, unknown>;
+  if (typeof e.id !== "string" || e.id.trim().length === 0) return false;
+  if (typeof e.customerName !== "string") return false;
+  if (typeof e.maskedPhone !== "string") return false;
+  if (e.serviceName !== null && typeof e.serviceName !== "string") return false;
+  if (e.preferredMemberName !== null && typeof e.preferredMemberName !== "string") return false;
+  if (typeof e.queueNumber !== "number" || !Number.isInteger(e.queueNumber) || e.queueNumber < 0) return false;
+  if (
+    e.currentPosition !== null &&
+    (typeof e.currentPosition !== "number" || !Number.isInteger(e.currentPosition) || e.currentPosition < 0)
+  ) {
+    return false;
+  }
+  if (typeof e.status !== "string" || !VALID_WAITLIST_ENTRY_STATUSES.has(e.status as EntryStatus)) return false;
+  if (typeof e.joinedAt !== "string") return false;
+  if (e.calledByMemberId !== undefined && e.calledByMemberId !== null && typeof e.calledByMemberId !== "string") {
+    return false;
+  }
+  return true;
+}
+
+function isValidWaitlistResponse(payload: unknown): payload is MemberWaitlistResponse {
+  if (!payload || typeof payload !== "object") return false;
+  const obj = payload as Record<string, unknown>;
+  if (!("session" in obj) || !("summary" in obj)) return false;
+  if (obj.currentMemberId !== undefined && obj.currentMemberId !== null && typeof obj.currentMemberId !== "string") {
+    return false;
+  }
+  if (!obj.summary || typeof obj.summary !== "object") return false;
+  const summary = obj.summary as Record<string, unknown>;
+  if (typeof summary.total !== "number" || !Number.isInteger(summary.total) || summary.total < 0) return false;
+  if (typeof summary.waiting !== "number" || !Number.isInteger(summary.waiting) || summary.waiting < 0) return false;
+  if (obj.session !== null) {
+    if (!obj.session || typeof obj.session !== "object") return false;
+    const session = obj.session as Record<string, unknown>;
+    if (typeof session.id !== "string" || session.id.trim().length === 0) return false;
+    if (session.status !== "OPEN" && session.status !== "PAUSED" && session.status !== "CLOSED") {
+      return false;
+    }
+    if (!Array.isArray(session.entries)) return false;
+    if (!session.entries.every(isValidWaitlistEntry)) return false;
+  }
+  return true;
+}
+
 export default function MemberWaitlistPage() {
   const [data, setData] = useState<MemberWaitlistResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,22 +133,43 @@ export default function MemberWaitlistPage() {
     customerName: string;
   } | null>(null);
   const noShowSubmittingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadWaitlist = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     try {
-      const response = await fetch("/api/admin/waitlist", { cache: "no-store" });
+      const response = await fetch("/api/member/waitlist", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const payload = await response.json().catch(() => null);
+
+      if (requestSeqRef.current !== seq) return;
 
       if (!response.ok) {
         throw new Error(getErrorMessage(payload, "Não foi possível carregar a fila."));
       }
 
-      setData(payload as MemberWaitlistResponse);
+      if (!isValidWaitlistResponse(payload)) {
+        throw new Error("Resposta inválida ao carregar a fila.");
+      }
+
+      setData(payload);
       setError(null);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (requestSeqRef.current !== seq) return;
+      setData(null);
       setError(err instanceof Error ? err.message : "Não foi possível carregar a fila.");
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -87,7 +178,11 @@ export default function MemberWaitlistPage() {
     const interval = window.setInterval(() => {
       void loadWaitlist();
     }, 15000);
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+      abortControllerRef.current?.abort();
+      requestSeqRef.current += 1;
+    };
   }, [loadWaitlist]);
 
   async function handleCallNext(confirmPreferredMismatch = false) {
@@ -176,193 +271,287 @@ export default function MemberWaitlistPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-stone-950 px-4 py-6 text-stone-100 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-4xl space-y-4">
-          <div className="h-8 w-48 animate-pulse rounded bg-stone-800" />
-          <div className="h-40 animate-pulse rounded-lg bg-stone-900 ring-1 ring-stone-800" />
-        </div>
-      </main>
+      <>
+        <Header
+          title="Fila Online"
+          subtitle="Chame o próximo cliente e confirme a presença antes de iniciar o atendimento."
+          showMenuButton={false}
+        />
+        <PageShell>
+          <div className="mx-auto max-w-4xl space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Skeleton className="h-28 w-full rounded-[var(--radius-lg)]" />
+              <Skeleton className="h-28 w-full rounded-[var(--radius-lg)]" />
+            </div>
+            <Skeleton className="h-52 w-full rounded-[var(--radius-lg)]" />
+          </div>
+        </PageShell>
+      </>
     );
   }
 
   return (
-    <main className="min-h-screen bg-stone-950 px-4 py-6 text-stone-100 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <header className="border-b border-stone-800 pb-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">Área do Profissional</p>
-          <h1 className="mt-2 text-2xl font-semibold text-white sm:text-3xl">Fila Online</h1>
-          <p className="mt-2 text-sm text-stone-400">
-            Chame o próximo cliente e confirme a presença antes de iniciar o atendimento.
-          </p>
-        </header>
-
-        {error ? (
-          <div role="alert" className="rounded-lg border border-red-900/70 bg-red-950/40 p-4 text-sm text-red-100">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void loadWaitlist()}
-                className="rounded-md border border-red-700 px-3 py-1.5 text-xs font-semibold text-red-50 hover:bg-red-900/50"
-              >
-                Tentar novamente
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {success ? (
-          <div role="status" className="rounded-lg border border-emerald-800 bg-emerald-950/50 p-4 text-sm font-medium text-emerald-200">
-            {success}
-          </div>
-        ) : null}
-
-        <section className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-lg border border-stone-800 bg-stone-900/70 p-5">
-            <p className="text-sm text-stone-400">Status da fila</p>
-            <div className="mt-2 flex items-center gap-3">
+    <>
+      <Header
+        title="Fila Online"
+        subtitle="Chame o próximo cliente e confirme a presença antes de iniciar o atendimento."
+        showMenuButton={false}
+        actions={
+          data ? (
+            <Badge variant={isOpen ? "success" : "warning"}>
               <span
-                className={`h-3 w-3 rounded-full ${
-                  isOpen ? "bg-emerald-400" : "bg-amber-400"
+                className={`h-2 w-2 rounded-full ${
+                  isOpen ? "bg-success" : "bg-warning"
                 }`}
               />
-              <h2 className="text-xl font-semibold text-white">
-                {isOpen ? "Fila Aberta" : "Fila Fechada / Pausada"}
+              {isOpen ? "Fila Aberta" : "Fila Fechada / Pausada"}
+            </Badge>
+          ) : null
+        }
+      />
+
+      <PageShell>
+        <div className="mx-auto max-w-4xl space-y-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-brand">
+            Área do Profissional
+          </p>
+          {error ? (
+            <div
+              role="alert"
+              className="rounded-[var(--radius-lg)] border border-danger/30 bg-danger-subtle p-4 text-sm text-danger"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <span>{error}</span>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  onClick={() => void loadWaitlist()}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {success ? (
+            <div
+              role="status"
+              className="rounded-[var(--radius-lg)] border border-success/30 bg-success-subtle p-4 text-sm font-medium text-success"
+            >
+              {success}
+            </div>
+          ) : null}
+
+          {data ? (
+            <>
+              <section className="grid gap-4 sm:grid-cols-2">
+                <Card className="p-5">
+                  <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+                    Status da fila
+                  </p>
+                  <div className="mt-2 flex items-center gap-3">
+                    <span
+                      className={`h-3 w-3 rounded-full ${
+                        isOpen ? "bg-success" : "bg-warning"
+                      }`}
+                    />
+                    <h2 className="font-serif text-xl font-semibold text-text-primary">
+                      {isOpen ? "Fila Aberta" : "Fila Fechada / Pausada"}
+                    </h2>
+                  </div>
+                </Card>
+
+                <Card className="p-5">
+                  <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+                    Clientes aguardando
+                  </p>
+                  <p className="mt-2 font-serif text-3xl font-semibold text-text-primary">
+                    {waitingCount}
+                  </p>
+                </Card>
+              </section>
+
+              <Card className="p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-serif text-lg font-semibold text-text-primary">
+                Próximo cliente
               </h2>
+              {isOpen && (calledClient || nextWaitingClient) ? (
+                <Badge variant={calledClient ? "brand" : "neutral"}>
+                  {calledClient ? "Chamado" : "Na fila"}
+                </Badge>
+              ) : null}
             </div>
-          </div>
 
-          <div className="rounded-lg border border-stone-800 bg-stone-900/70 p-5">
-            <p className="text-sm text-stone-400">Clientes aguardando</p>
-            <p className="mt-2 text-3xl font-semibold text-white">{waitingCount}</p>
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-stone-800 bg-stone-900/70 p-6">
-          <h2 className="text-lg font-semibold text-white">Próximo cliente</h2>
-
-          {!isOpen ? (
-            <p className="mt-4 text-sm text-stone-400">A fila online não está aberta no momento.</p>
-          ) : calledClient ? (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-md bg-stone-950 p-4 ring-1 ring-amber-900/60">
-                <span className="text-xs uppercase tracking-wide text-amber-300">Cliente chamado</span>
-                <h3 className="mt-1 text-xl font-semibold text-white">{calledClient.customerName}</h3>
-                <p className="text-sm text-stone-400">{calledClient.maskedPhone}</p>
+            {!isOpen ? (
+              <div className="mt-4">
+                <EmptyState
+                  title="Fila fechada ou pausada"
+                  description="A fila online não está aberta no momento."
+                />
               </div>
-              <div className="flex flex-wrap gap-3">
-                <button type="button" onClick={() => void handleEntryAction(calledClient.id, "start-service")} disabled={calling} className="rounded-md bg-emerald-500 px-4 py-3 text-sm font-semibold text-stone-950 disabled:opacity-60">
-                  {calling ? "Iniciando..." : "Iniciar atendimento"}
-                </button>
-                <button type="button" onClick={() => void handleEntryAction(calledClient.id, "pass-turn")} disabled={calling} className="rounded-md border border-stone-700 px-4 py-3 text-sm font-semibold text-stone-100 disabled:opacity-60">
-                  Passar vez
-                </button>
-                <button type="button" onClick={() => setNoShowModal({ entryId: calledClient.id, customerName: calledClient.customerName })} disabled={calling} className="rounded-md border border-red-700 bg-red-950/30 px-4 py-3 text-sm font-semibold text-red-200 hover:bg-red-950/60 disabled:opacity-60">
-                  Não apareceu
-                </button>
-              </div>
-            </div>
-          ) : !nextWaitingClient ? (
-            <p className="mt-4 text-sm text-stone-400">Nenhum cliente aguardando na fila.</p>
-          ) : (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-md bg-stone-950 p-4 ring-1 ring-stone-800">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <span className="text-xs uppercase tracking-wide text-stone-500">Senha #{nextWaitingClient.queueNumber}</span>
-                    <h3 className="mt-1 text-xl font-semibold text-white">{nextWaitingClient.customerName}</h3>
-                    <p className="text-sm text-stone-400">{nextWaitingClient.maskedPhone}</p>
-                  </div>
-                  <div className="text-left sm:text-right">
-                    <p className="text-xs uppercase tracking-wide text-stone-500">Serviço</p>
-                    <p className="text-sm font-medium text-stone-200">{nextWaitingClient.serviceName ?? "Não especificado"}</p>
-                    {nextWaitingClient.preferredMemberName ? (
-                      <p className="mt-1 text-xs text-amber-300">
-                        Preferência: {nextWaitingClient.preferredMemberName}
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-xs text-stone-500">Sem preferência</p>
-                    )}
-                  </div>
+            ) : calledClient ? (
+              <div className="mt-4 space-y-4">
+                <div className="rounded-[var(--radius-md)] border border-brand/30 bg-brand-subtle p-4">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-brand">
+                    Cliente chamado
+                  </span>
+                  <h3 className="mt-1 font-serif text-xl font-semibold text-text-primary">
+                    {calledClient.customerName}
+                  </h3>
+                  <p className="mt-0.5 text-sm text-text-secondary">
+                    {calledClient.maskedPhone}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    type="button"
+                    variant="success"
+                    size="lg"
+                    onClick={() => void handleEntryAction(calledClient.id, "start-service")}
+                    disabled={calling}
+                    isLoading={calling}
+                  >
+                    {calling ? "Iniciando..." : "Iniciar atendimento"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={() => void handleEntryAction(calledClient.id, "pass-turn")}
+                    disabled={calling}
+                  >
+                    Passar vez
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="lg"
+                    onClick={() =>
+                      setNoShowModal({
+                        entryId: calledClient.id,
+                        customerName: calledClient.customerName,
+                      })
+                    }
+                    disabled={calling}
+                  >
+                    Não apareceu
+                  </Button>
                 </div>
               </div>
+            ) : !nextWaitingClient ? (
+              <div className="mt-4">
+                <EmptyState
+                  title="Fila vazia"
+                  description="Nenhum cliente aguardando na fila."
+                />
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div className="rounded-[var(--radius-md)] border border-border bg-surface-raised p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <span className="text-xs font-medium uppercase tracking-wider text-text-muted">
+                        Senha #{nextWaitingClient.queueNumber}
+                      </span>
+                      <h3 className="mt-1 font-serif text-xl font-semibold text-text-primary">
+                        {nextWaitingClient.customerName}
+                      </h3>
+                      <p className="mt-0.5 text-sm text-text-secondary">
+                        {nextWaitingClient.maskedPhone}
+                      </p>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+                        Serviço
+                      </p>
+                      <p className="mt-0.5 text-sm font-medium text-text-primary">
+                        {nextWaitingClient.serviceName ?? "Não especificado"}
+                      </p>
+                      {nextWaitingClient.preferredMemberName ? (
+                        <p className="mt-1 text-xs font-medium text-brand">
+                          Preferência: {nextWaitingClient.preferredMemberName}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-xs text-text-muted">
+                          Sem preferência
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => void handleCallNext(false)}
-                disabled={calling}
-                className="w-full rounded-md bg-amber-400 py-3 text-center text-sm font-semibold text-stone-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:px-6"
-              >
-                {calling ? "Chamando..." : "Chamar próximo para mim"}
-              </button>
-            </div>
-          )}
-        </section>
-      </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  onClick={() => void handleCallNext(false)}
+                  disabled={calling}
+                  isLoading={calling}
+                  className="w-full sm:w-auto"
+                >
+                  {calling ? "Chamando..." : "Chamar próximo para mim"}
+                </Button>
+              </div>
+            )}
+              </Card>
+            </>
+          ) : null}
+        </div>
+      </PageShell>
 
       {mismatchModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-xl border border-stone-800 bg-stone-900 p-6 text-stone-100 shadow-xl">
-            <h3 className="text-lg font-semibold text-amber-300">Preferência divergente</h3>
-            <p className="mt-3 text-sm text-stone-300">
-              Este cliente indicou preferência por <strong className="text-white">{mismatchModal.preferredMemberName}</strong>. Deseja chamar para o seu atendimento mesmo assim?
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
+        <Dialog
+          isOpen
+          onClose={() => setMismatchModal(null)}
+          title="Preferência divergente"
+          footer={
+            <>
+              <Button
                 type="button"
+                variant="outline"
                 onClick={() => setMismatchModal(null)}
-                className="rounded-md border border-stone-700 px-4 py-2 text-sm font-medium text-stone-300 hover:bg-stone-800"
               >
                 Cancelar
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="primary"
                 onClick={() => void handleCallNext(true)}
-                className="rounded-md bg-amber-400 px-4 py-2 text-sm font-semibold text-stone-950 hover:bg-amber-300"
               >
                 Confirmar e chamar
-              </button>
-            </div>
-          </div>
-        </div>
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-secondary">
+            Este cliente indicou preferência por{" "}
+            <strong className="text-text-primary">
+              {mismatchModal.preferredMemberName}
+            </strong>
+            . Deseja chamar para o seu atendimento mesmo assim?
+          </p>
+        </Dialog>
       ) : null}
 
       {noShowModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="member-no-show-modal-title"
-            className="w-full max-w-md rounded-xl border border-red-900/60 bg-stone-900 p-6 text-stone-100 shadow-xl"
-          >
-            <h3 id="member-no-show-modal-title" className="text-lg font-semibold text-red-200">
-              Cliente não apareceu?
-            </h3>
-            <p className="mt-3 text-sm text-stone-300">
-              Este cliente será removido da fila e marcado como não compareceu.
-            </p>
-            <p className="mt-2 text-sm font-medium text-stone-100">{noShowModal.customerName}</p>
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setNoShowModal(null)}
-                disabled={calling}
-                className="rounded-md border border-stone-700 px-4 py-2 text-sm font-medium text-stone-300 hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleEntryAction(noShowModal.entryId, "no-show")}
-                disabled={calling}
-                className="rounded-md border border-red-700 bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {calling ? "Confirmando..." : "Confirmar não comparecimento"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          isOpen
+          onClose={() => {
+            if (!calling) setNoShowModal(null);
+          }}
+          onConfirm={() => {
+            void handleEntryAction(noShowModal.entryId, "no-show");
+          }}
+          title="Cliente não apareceu?"
+          description={`Este cliente será removido da fila e marcado como não compareceu. (${noShowModal.customerName})`}
+          confirmLabel={calling ? "Confirmando..." : "Confirmar não comparecimento"}
+          cancelLabel="Cancelar"
+          isLoading={calling}
+          variant="danger"
+        />
       ) : null}
-    </main>
+    </>
   );
 }

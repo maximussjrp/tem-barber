@@ -724,7 +724,7 @@ describe("ConfiguracoesFinanceirasPage — UX-C Suite", () => {
     fireEvent.change(valorInput, { target: { value: "3000" } });
 
     // Close modal
-    fireEvent.click(screen.getByText("Fechar"));
+    fireEvent.click(screen.getByRole("button", { name: /fechar diálogo/i }));
 
     await waitFor(() => {
       expect(screen.queryByText("Configurar Conta — Aluguel")).not.toBeInTheDocument();

@@ -27,23 +27,17 @@ import {
   ScheduleBlockDetailsModal,
   Service,
 } from "@/components/agenda";
+import { PageShell } from "@/components/ui/AppShell";
+import { Header } from "@/components/ui/Header";
+import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { Badge } from "@/components/ui/Badge";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { Divider } from "@/components/ui/Divider";
 import { CheckoutModal } from "./checkout-modal";
-
-const STATUS_LABEL: Record<string, string> = {
-  PENDING: "Pendente",
-  CONFIRMED: "Confirmado",
-  COMPLETED: "Concluído",
-  CANCELLED: "Cancelado",
-  NO_SHOW: "Não compareceu",
-};
-
-const STATUS_CLASS: Record<string, string> = {
-  PENDING: "bg-amber-950/50 text-amber-400 border border-amber-800/60",
-  CONFIRMED: "bg-sky-950/50 text-sky-400 border border-sky-800/60",
-  COMPLETED: "bg-emerald-950/50 text-emerald-400 border border-emerald-800/60",
-  CANCELLED: "bg-stone-800/60 text-stone-500 border border-stone-700/60",
-  NO_SHOW: "bg-red-950/50 text-red-400 border border-red-800/60",
-};
 
 function formatTime(isoString: string) {
   const d = new Date(isoString);
@@ -90,10 +84,12 @@ function AppointmentCard({
   appointment,
   onStatusChange,
   onCheckoutSuccess,
+  onFeedback,
 }: {
   appointment: Appointment;
   onStatusChange: (id: string, status: string) => void;
   onCheckoutSuccess: () => Promise<void>;
+  onFeedback: (msg: { type: "success" | "error"; text: string }) => void;
 }) {
   const [loading, setLoading] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -135,10 +131,10 @@ function AppointmentCard({
           (mode === "pay_now"
             ? "Atendimento finalizado e pagamento registrado."
             : "Atendimento concluído. Pagamento pendente no caixa.");
-        alert(message);
+        onFeedback({ type: "success", text: message });
       } else {
-        const error = await res.json();
-        alert(`Erro: ${error.message || error.error}`);
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || error.error || "Falha no checkout.");
       }
     } finally {
       setLoading(false);
@@ -177,61 +173,51 @@ function AppointmentCard({
   const waLink = formattedPhone ? generateWhatsAppLink(appointment.customer?.phone, message) : null;
 
   return (
-    <div
-      className={`rounded-xl border p-4 space-y-3 transition-opacity ${
-        isTerminal ? "opacity-60 border-stone-800/50 bg-stone-900/30" : "border-stone-800 bg-stone-900/50"
-      }`}
-    >
+    <Card className={`p-4 space-y-3 transition-opacity ${isTerminal ? "opacity-65" : ""}`}>
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="shrink-0 text-center bg-stone-800 rounded-lg px-3 py-1.5 min-w-[64px]">
-            <p className="text-sm font-bold text-stone-100 tabular-nums">{formatTime(appointment.dateTime)}</p>
-            <p className="text-[10px] text-stone-500 tabular-nums">{endTime}</p>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="shrink-0 text-center bg-surface-raised border border-border-subtle rounded-lg px-3 py-1.5 min-w-[64px]">
+            <p className="text-sm font-bold text-text-primary tabular-nums">{formatTime(appointment.dateTime)}</p>
+            <p className="text-[10px] text-text-muted tabular-nums">{endTime}</p>
           </div>
-          <div>
-            <p className="text-sm font-semibold text-stone-100">{appointment.customer?.name}</p>
-            <p className="text-xs text-stone-500">{appointment.customer?.phone}</p>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-text-primary truncate">{appointment.customer?.name}</p>
+            <p className="text-xs text-text-secondary truncate">{appointment.customer?.phone}</p>
           </div>
         </div>
-        <span
-          className={`shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
-            STATUS_CLASS[appointment.status] || "bg-stone-800 text-stone-300"
-          }`}
-        >
-          {STATUS_LABEL[appointment.status] || appointment.status}
-        </span>
+        <StatusBadge status={appointment.status} className="shrink-0" />
       </div>
 
       {/* Services */}
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-stone-400 truncate">{serviceNames}</p>
-        <p className="shrink-0 text-sm font-semibold text-amber-400">{price}</p>
+        <p className="text-sm text-text-secondary truncate">{serviceNames}</p>
+        <p className="shrink-0 text-sm font-semibold text-brand">{price}</p>
       </div>
 
       {/* Duration */}
-      <p className="text-xs text-stone-600">{appointment.durationMin} min</p>
+      <p className="text-xs text-text-muted">{appointment.durationMin} min</p>
 
       {/* Notes */}
       {appointment.notes && (
-        <p className="text-xs text-stone-500 italic border-l-2 border-stone-700 pl-2">
+        <p className="text-xs text-text-secondary italic border-l-2 border-border-strong pl-2.5">
           {appointment.notes}
         </p>
       )}
 
       {/* WhatsApp Reminder Section */}
       {!isTerminal && (
-        <div className="pt-2 border-t border-stone-800 space-y-2">
+        <div className="pt-2 border-t border-border-subtle space-y-2">
           {!formattedPhone ? (
-            <p className="text-xs text-stone-600 italic">Cliente sem telefone cadastrado</p>
+            <p className="text-xs text-text-muted italic">Cliente sem telefone cadastrado</p>
           ) : (
             <a
               href={waLink || "#"}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full text-center text-xs font-semibold px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all bg-transparent text-stone-300 hover:bg-stone-800 border border-stone-800"
+              className="w-full min-h-[40px] text-center text-xs font-semibold px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors bg-surface-raised text-text-primary hover:bg-surface-hover border border-border-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="shrink-0">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="shrink-0 text-success">
                 <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L0 24l6.335-1.662c1.746.953 3.71 1.458 5.706 1.459h.008c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
               </svg>
               Enviar Lembrete por WhatsApp
@@ -242,61 +228,73 @@ function AppointmentCard({
 
       {/* Actions */}
       {!isTerminal && (
-        <div className="flex flex-wrap gap-2 pt-1 border-t border-stone-800">
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-border-subtle">
           {appointment.status === "PENDING" && (
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => changeStatus("CONFIRMED")}
               disabled={loading}
-              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-900/50 text-sky-400 hover:bg-sky-900 border border-sky-800/60 transition-colors disabled:opacity-50"
+              className="text-xs border-info/30 text-info hover:bg-info-subtle"
             >
-              ✓ Confirmar
-            </button>
+              Confirmar
+            </Button>
           )}
           {appointment.status === "CONFIRMED" && (
             <>
               {appointment.operationalState === "AWAITING_PAYMENT" ? (
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-950/50 text-amber-400 border border-amber-800/60">
-                  Aguardando pagamento
-                </span>
+                <Badge variant="warning">Aguardando pagamento</Badge>
               ) : (
-                <button
+                <Button
+                  type="button"
+                  variant="success"
+                  size="sm"
                   onClick={() => setCheckoutOpen(true)}
                   disabled={loading}
-                  className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-900/50 text-emerald-400 hover:bg-emerald-900 border border-emerald-800/60 transition-colors disabled:opacity-50"
+                  className="text-xs"
                 >
-                  ✓ Finalizar atendimento
-                </button>
+                  Finalizar atendimento
+                </Button>
               )}
             </>
           )}
           {["PENDING", "CONFIRMED"].includes(appointment.status) && (
             <>
-              <button
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => changeStatus("NO_SHOW")}
                 disabled={loading}
-                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-950/50 text-red-400 hover:bg-red-950 border border-red-800/60 transition-colors disabled:opacity-50"
+                className="text-xs border-danger/30 text-danger hover:bg-danger-subtle"
               >
                 Não compareceu
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => changeStatus("CANCELLED")}
                 disabled={loading}
-                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-800/60 text-stone-400 hover:bg-stone-800 border border-stone-700 transition-colors disabled:opacity-50"
+                className="text-xs"
               >
                 Cancelar
-              </button>
+              </Button>
             </>
           )}
         </div>
       )}
 
-      <CheckoutModal
-        appointment={appointment}
-        isOpen={checkoutOpen}
-        onClose={() => setCheckoutOpen(false)}
-        onFinalize={handleFinalize}
-      />
-    </div>
+      {checkoutOpen && (
+        <CheckoutModal
+          appointment={appointment}
+          isOpen={checkoutOpen}
+          onClose={() => setCheckoutOpen(false)}
+          onFinalize={handleFinalize}
+        />
+      )}
+    </Card>
   );
 }
 
@@ -316,6 +314,7 @@ function AgendaContent() {
   const [services, setServices] = useState<Service[]>([]);
   const [barbershopName, setBarbershopName] = useState("Tem Barber");
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Modals state
   const [editTarget, setEditTarget] = useState<Appointment | null | "new">(null);
@@ -398,7 +397,7 @@ function AgendaContent() {
       return;
     }
     if (!blockAllDay && blockEndTime <= blockStartTime) {
-      setBlockError("Horario final deve ser maior que o inicial.");
+      setBlockError("Horário final deve ser maior que o inicial.");
       return;
     }
 
@@ -507,344 +506,419 @@ function AgendaContent() {
   const dateDisplay = formatDateDisplay(currentDate);
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Modals */}
-      {editTarget !== null && (
-        <AppointmentModal
-          appointment={editTarget === "new" ? null : editTarget}
-          members={[memberObj]}
-          barbershopServices={services}
-          appointments={appointments}
-          currentDate={currentDate}
-          initialState={editTarget === "new" ? newAppointmentInitial : null}
-          initialBookingMode="NORMAL"
-          mode="member"
-          scopedMemberId={currentMemberId}
-          onClose={() => {
-            setEditTarget(null);
-            setNewAppointmentInitial(null);
-          }}
-          onSaved={handleSavedAppointment}
-        />
-      )}
-
-      {cancelTarget && (
-        <CancelModal
-          appointment={cancelTarget}
-          mode="member"
-          onClose={() => setCancelTarget(null)}
-          onCancelled={(a) => {
-            handleStatusChange(a.id, "CANCELLED");
-            setCancelTarget(null);
-          }}
-        />
-      )}
-
-      {selectedScheduleBlock && (
-        <ScheduleBlockDetailsModal
-          block={selectedScheduleBlock.block}
-          memberName={selectedScheduleBlock.memberName}
-          mode="member"
-          onClose={() => setSelectedScheduleBlock(null)}
-          onDeleted={(id) => {
-            setScheduleBlocks((prev) => prev.filter((b) => b.id !== id));
-            setSelectedScheduleBlock(null);
-          }}
-        />
-      )}
-
-      {checkoutTarget && (
-        <CheckoutModal
-          appointment={checkoutTarget}
-          isOpen={!!checkoutTarget}
-          onClose={() => setCheckoutTarget(null)}
-          onFinalize={async (mode, method) => {
-            const res = await fetch(`/api/member/agenda/${checkoutTarget.id}/checkout`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                mode,
-                method,
-                idempotencyKey: `${checkoutTarget.id}-${Date.now()}`,
-              }),
-            });
-            if (res.ok) {
-              await fetchAppointments(currentDate);
-              setCheckoutTarget(null);
-            } else {
-              const err = await res.json();
-              alert(`Erro: ${err.message || err.error}`);
-            }
-          }}
-        />
-      )}
-
-      {/* Day navigation header */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-stone-900/50 border border-stone-800 rounded-2xl p-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate(-1)}
-            className="p-2 rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 transition-colors"
-            title="Dia anterior"
-          >
-            ←
-          </button>
-          <div className="text-center md:text-left">
-            <h1 className="text-xl font-serif font-bold text-stone-100">{dateDisplay.label}</h1>
-            <p className="text-xs text-stone-400">{dateDisplay.sub}</p>
-          </div>
-          <button
-            onClick={() => navigate(1)}
-            className="p-2 rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 transition-colors"
-            title="Próximo dia"
-          >
-            →
-          </button>
-          {currentDate !== today && (
-            <button
-              onClick={() => router.push("/member/agenda")}
-              className="text-xs text-amber-500 hover:text-amber-400 font-semibold px-2.5 py-1 rounded border border-amber-800/50 hover:border-amber-600/50 ml-2"
-            >
-              Hoje
-            </button>
-          )}
-        </div>
-
-        {/* Action buttons & View switcher */}
-        <div className="flex items-center gap-2">
-          <button
+    <>
+      <Header
+        title="Minha Agenda"
+        subtitle={`${dateDisplay.label} — ${dateDisplay.sub}`}
+        showMenuButton={false}
+        actions={
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
             onClick={() => openNewAppointment()}
-            className="bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs px-3.5 py-2 rounded-lg transition-colors"
+            className="font-semibold"
           >
             + Novo Agendamento
-          </button>
+          </Button>
+        }
+      />
 
-          <div className="flex rounded-lg border border-stone-800 bg-stone-950 p-0.5 text-xs font-semibold">
+      <PageShell className="space-y-6">
+        {/* Modals */}
+        {editTarget !== null && (
+          <AppointmentModal
+            appointment={editTarget === "new" ? null : editTarget}
+            members={[memberObj]}
+            barbershopServices={services}
+            appointments={appointments}
+            currentDate={currentDate}
+            initialState={editTarget === "new" ? newAppointmentInitial : null}
+            initialBookingMode="NORMAL"
+            mode="member"
+            scopedMemberId={currentMemberId}
+            onClose={() => {
+              setEditTarget(null);
+              setNewAppointmentInitial(null);
+            }}
+            onSaved={handleSavedAppointment}
+          />
+        )}
+
+        {cancelTarget && (
+          <CancelModal
+            appointment={cancelTarget}
+            mode="member"
+            onClose={() => setCancelTarget(null)}
+            onCancelled={(a) => {
+              handleStatusChange(a.id, "CANCELLED");
+              setCancelTarget(null);
+            }}
+          />
+        )}
+
+        {selectedScheduleBlock && (
+          <ScheduleBlockDetailsModal
+            block={selectedScheduleBlock.block}
+            memberName={selectedScheduleBlock.memberName}
+            mode="member"
+            onClose={() => setSelectedScheduleBlock(null)}
+            onDeleted={(id) => {
+              setScheduleBlocks((prev) => prev.filter((b) => b.id !== id));
+              setSelectedScheduleBlock(null);
+            }}
+          />
+        )}
+
+        {checkoutTarget && (
+          <CheckoutModal
+            appointment={checkoutTarget}
+            isOpen={!!checkoutTarget}
+            onClose={() => setCheckoutTarget(null)}
+            onFinalize={async (mode, method) => {
+              const res = await fetch(`/api/member/agenda/${checkoutTarget.id}/checkout`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  mode,
+                  method,
+                  idempotencyKey: `${checkoutTarget.id}-${Date.now()}`,
+                }),
+              });
+              if (res.ok) {
+                await fetchAppointments(currentDate);
+                setCheckoutTarget(null);
+                setFeedback({
+                  type: "success",
+                  text:
+                    mode === "pay_now"
+                      ? "Atendimento finalizado e pagamento registrado."
+                      : "Atendimento concluído. Pagamento pendente no caixa.",
+                });
+              } else {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.message || err.error || "Erro ao finalizar atendimento.");
+              }
+            }}
+          />
+        )}
+
+        {feedback && (
+          <div
+            role="status"
+            className={`rounded-xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 ${
+              feedback.type === "success"
+                ? "border-success/30 bg-success-subtle text-success"
+                : "border-danger/30 bg-danger-subtle text-danger"
+            }`}
+          >
+            <span>{feedback.text}</span>
             <button
               type="button"
-              onClick={() => setViewMode("grid")}
-              className={`px-3 py-1.5 rounded-md transition-colors ${
-                viewMode === "grid"
-                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                  : "text-stone-400 hover:text-stone-200"
-              }`}
+              onClick={() => setFeedback(null)}
+              className="underline font-semibold shrink-0 cursor-pointer"
             >
-              Grade
+              Fechar
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              className={`px-3 py-1.5 rounded-md transition-colors ${
-                viewMode === "list"
-                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                  : "text-stone-400 hover:text-stone-200"
-              }`}
-            >
-              Lista
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Week days navigation strip */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
-        {getWeekDays(currentDate).map((day) => {
-          const isSelected = day.iso === currentDate;
-          const isDayToday = day.iso === today;
-          return (
-            <button
-              key={day.iso}
-              type="button"
-              onClick={() => router.push(`/member/agenda?date=${day.iso}`)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shrink-0 transition-all cursor-pointer ${
-                isSelected
-                  ? "bg-amber-500/20 border-amber-500/60 text-amber-200 shadow-sm"
-                  : "bg-stone-900/60 border-stone-800 text-stone-400 hover:text-stone-200 hover:bg-stone-800"
-              }`}
-              title={`${day.weekday}, ${day.dayNum}`}
-            >
-              <span>{day.label}</span>
-              {isDayToday && (
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${isSelected ? "bg-amber-400" : "bg-amber-500/70"}`}
-                  title="Hoje"
-                />
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Member's Own Daily Stats */}
-      <div className="grid grid-cols-4 gap-3">
-        {[
-          { label: "Total", value: appointments.length, color: "text-stone-300" },
-          { label: "Confirmados", value: confirmed, color: "text-sky-400" },
-          { label: "Pendentes", value: pending, color: "text-amber-400" },
-          {
-            label: "Produção",
-            value: revenue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }),
-            color: "text-emerald-400",
-          },
-        ].map((stat) => (
-          <div key={stat.label} className="bg-stone-900/50 border border-stone-800 rounded-xl p-3 text-center">
-            <p className={`text-lg font-bold ${stat.color}`}>{stat.value}</p>
-            <p className="text-[10px] text-stone-600 mt-0.5">{stat.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Bloquear própria agenda (form & active blocks) */}
-      <section className="rounded-xl border border-stone-800 bg-stone-900/50 p-4 space-y-4">
-        <form onSubmit={createScheduleBlock} className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-stone-100">Bloquear propria agenda</h2>
-            <label className="flex items-center gap-2 text-xs font-semibold text-stone-300">
-              <input
-                type="checkbox"
-                checked={blockAllDay}
-                onChange={(e) => setBlockAllDay(e.target.checked)}
-                className="accent-amber-500"
-              />
-              Dia inteiro
-            </label>
-          </div>
-          {!blockAllDay && (
-            <div className="grid grid-cols-2 gap-3">
-              <input
-                type="time"
-                value={blockStartTime}
-                onChange={(e) => setBlockStartTime(e.target.value)}
-                title="Inicio do bloqueio"
-                className="rounded-lg border border-stone-800 bg-stone-950 px-3 py-2 text-sm text-stone-100"
-              />
-              <input
-                type="time"
-                value={blockEndTime}
-                onChange={(e) => setBlockEndTime(e.target.value)}
-                title="Fim do bloqueio"
-                className="rounded-lg border border-stone-800 bg-stone-950 px-3 py-2 text-sm text-stone-100"
-              />
-            </div>
-          )}
-          <div className="flex gap-2">
-            <input
-              value={blockReason}
-              onChange={(e) => setBlockReason(e.target.value)}
-              placeholder="Motivo do bloqueio"
-              className="min-w-0 flex-1 rounded-lg border border-stone-800 bg-stone-950 px-3 py-2 text-sm text-stone-100"
-            />
-            <button
-              type="submit"
-              disabled={savingBlock}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-bold text-stone-950 disabled:opacity-50"
-            >
-              {savingBlock ? "..." : "Bloquear"}
-            </button>
-          </div>
-          {blockError && <p className="text-xs font-semibold text-red-400">{blockError}</p>}
-        </form>
-
-        {scheduleBlocks.length > 0 && (
-          <div className="space-y-2 border-t border-stone-800 pt-3">
-            {scheduleBlocks.map((block) => (
-              <div
-                key={block.id}
-                className="flex items-center justify-between gap-3 rounded-lg bg-stone-950/70 px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-amber-300">{formatBlockPeriod(block)}</p>
-                  <p className="truncate text-xs text-stone-500">
-                    {block.reason || "Bloqueio de agenda"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteScheduleBlock(block.id)}
-                  disabled={deletingBlockId === block.id}
-                  className="shrink-0 rounded-md border border-stone-800 px-3 py-1.5 text-xs font-semibold text-stone-300 disabled:opacity-50"
-                >
-                  Excluir
-                </button>
-              </div>
-            ))}
           </div>
         )}
-      </section>
 
-      {/* Main Agenda View: Grid or List */}
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-32 rounded-xl bg-stone-900/40 border border-stone-800/50 animate-pulse" />
+        {/* Day navigation & view switcher */}
+        <Card className="p-4">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <IconButton
+                variant="outline"
+                onClick={() => navigate(-1)}
+                aria-label="Dia anterior"
+                title="Dia anterior"
+                icon={
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                }
+              />
+              <div className="text-center md:text-left min-w-[140px]">
+                <p className="heading-3 text-text-primary">{dateDisplay.label}</p>
+                <p className="body-small text-text-secondary">{dateDisplay.sub}</p>
+              </div>
+              <IconButton
+                variant="outline"
+                onClick={() => navigate(1)}
+                aria-label="Próximo dia"
+                title="Próximo dia"
+                icon={
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                }
+              />
+              {currentDate !== today && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => router.push("/member/agenda")}
+                  className="text-xs border-brand/30 text-brand hover:bg-brand-subtle"
+                >
+                  Hoje
+                </Button>
+              )}
+            </div>
+
+            <div className="flex rounded-lg border border-border-subtle bg-background p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={`px-3.5 py-2 min-h-[36px] rounded-md transition-colors cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-brand-subtle text-brand border border-brand/30"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                Grade
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`px-3.5 py-2 min-h-[36px] rounded-md transition-colors cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-brand-subtle text-brand border border-brand/30"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                Lista
+              </button>
+            </div>
+          </div>
+        </Card>
+
+        {/* Week days navigation strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
+          {getWeekDays(currentDate).map((day) => {
+            const isSelected = day.iso === currentDate;
+            const isDayToday = day.iso === today;
+            return (
+              <button
+                key={day.iso}
+                type="button"
+                onClick={() => router.push(`/member/agenda?date=${day.iso}`)}
+                className={`flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border text-xs font-semibold shrink-0 transition-all cursor-pointer ${
+                  isSelected
+                    ? "bg-brand-subtle border-brand/50 text-brand shadow-sm"
+                    : "bg-surface border-border-subtle text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+                }`}
+                title={`${day.weekday}, ${day.dayNum}`}
+              >
+                <span>{day.label}</span>
+                {isDayToday && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${isSelected ? "bg-brand" : "bg-brand/70"}`}
+                    title="Hoje"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Member's Own Daily Stats */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            { label: "Total", value: appointments.length, color: "text-text-primary" },
+            { label: "Confirmados", value: confirmed, color: "text-info" },
+            { label: "Pendentes", value: pending, color: "text-warning" },
+            {
+              label: "Produção",
+              value: revenue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }),
+              color: "text-success",
+            },
+          ].map((stat) => (
+            <Card key={stat.label} className="p-3.5 text-center">
+              <p className={`text-lg font-bold ${stat.color}`}>{stat.value}</p>
+              <p className="text-[11px] uppercase tracking-wider text-text-muted mt-0.5">{stat.label}</p>
+            </Card>
           ))}
         </div>
-      ) : viewMode === "grid" ? (
-        <div className="border border-stone-800 rounded-2xl overflow-hidden bg-stone-950 h-[700px] flex flex-col">
-          <CalendarGrid
-            appointments={appointments}
-            scheduleBlocks={scheduleBlocks}
-            members={[memberObj]}
-            filterMember={currentMemberId}
-            onEdit={(a) => setEditTarget(a)}
-            onCancel={(a) => setCancelTarget(a)}
-            onSelectScheduleBlock={(b, memberName) =>
-              setSelectedScheduleBlock({ block: b, memberName })
-            }
-            onStatusChange={handleStatusChange}
-            onAppointmentUpdated={(a) => {
-              setAppointments((prev) => prev.map((x) => (x.id === a.id ? a : x)));
-            }}
-            onOpenComanda={handleOpenComanda}
-            currentDate={currentDate}
-            onEmptySlotClick={openNewAppointment}
-            barbershopName={barbershopName}
-            mode="member"
-          />
-        </div>
-      ) : appointments.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="text-4xl mb-4">📅</p>
-          <p className="text-stone-400 font-medium">Nenhum agendamento para este dia</p>
-          <p className="text-stone-600 text-sm mt-1">Aproveite para descansar!</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {/* Active appointments */}
-          {appointments
-            .filter((a) => !["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
-            .map((a) => (
-              <AppointmentCard
-                key={a.id}
-                appointment={a}
-                onStatusChange={handleStatusChange}
-                onCheckoutSuccess={() => fetchAppointments(currentDate)}
-              />
-            ))}
-          {/* Completed / terminal */}
-          {appointments.filter((a) => ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
-            .length > 0 && (
-            <div className="pt-2">
-              <p className="text-xs font-semibold text-stone-600 uppercase tracking-wider mb-2">
-                Finalizados ({completed})
-              </p>
-              <div className="space-y-3">
-                {appointments
-                  .filter((a) => ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
-                  .map((a) => (
-                    <AppointmentCard
-                      key={a.id}
-                      appointment={a}
-                      onStatusChange={handleStatusChange}
-                      onCheckoutSuccess={() => fetchAppointments(currentDate)}
-                    />
-                  ))}
-              </div>
+
+        {/* Bloquear própria agenda (form & active blocks) */}
+        <Card className="p-4 space-y-4">
+          <form onSubmit={createScheduleBlock} className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-bold text-text-primary">Bloquear própria agenda</h2>
+              <label className="flex items-center gap-2 text-xs font-semibold text-text-secondary cursor-pointer min-h-[36px]">
+                <input
+                  type="checkbox"
+                  checked={blockAllDay}
+                  onChange={(e) => setBlockAllDay(e.target.checked)}
+                  className="accent-brand"
+                />
+                Dia inteiro
+              </label>
             </div>
+            {!blockAllDay && (
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="time"
+                  value={blockStartTime}
+                  onChange={(e) => setBlockStartTime(e.target.value)}
+                  title="Início do bloqueio"
+                  className="w-full min-w-0 min-h-[44px] rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-sm text-text-primary [color-scheme:dark] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                />
+                <input
+                  type="time"
+                  value={blockEndTime}
+                  onChange={(e) => setBlockEndTime(e.target.value)}
+                  title="Fim do bloqueio"
+                  className="w-full min-w-0 min-h-[44px] rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-sm text-text-primary [color-scheme:dark] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={blockReason}
+                onChange={(e) => setBlockReason(e.target.value)}
+                placeholder="Motivo do bloqueio"
+                className="min-w-0 flex-1 min-h-[44px] rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                isLoading={savingBlock}
+                disabled={savingBlock}
+                className="min-h-[44px] px-5 font-semibold shrink-0"
+              >
+                Bloquear
+              </Button>
+            </div>
+            {blockError && (
+              <p role="alert" className="text-xs font-semibold text-danger">
+                {blockError}
+              </p>
+            )}
+          </form>
+
+          {scheduleBlocks.length > 0 && (
+            <>
+              <Divider />
+              <div className="space-y-2">
+                {scheduleBlocks.map((block) => (
+                  <div
+                    key={block.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-brand">{formatBlockPeriod(block)}</p>
+                      <p className="truncate text-xs text-text-secondary">
+                        {block.reason || "Bloqueio de agenda"}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => deleteScheduleBlock(block.id)}
+                      disabled={deletingBlockId === block.id}
+                      className="shrink-0 text-xs"
+                    >
+                      Excluir
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-        </div>
-      )}
-    </div>
+        </Card>
+
+        {/* Main Agenda View: Grid or List */}
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-32 w-full rounded-xl" />
+            ))}
+          </div>
+        ) : viewMode === "grid" ? (
+          <Card className="h-[700px] flex flex-col bg-background">
+            <CalendarGrid
+              appointments={appointments}
+              scheduleBlocks={scheduleBlocks}
+              members={[memberObj]}
+              filterMember={currentMemberId}
+              onEdit={(a) => setEditTarget(a)}
+              onCancel={(a) => setCancelTarget(a)}
+              onSelectScheduleBlock={(b, memberName) =>
+                setSelectedScheduleBlock({ block: b, memberName })
+              }
+              onStatusChange={handleStatusChange}
+              onAppointmentUpdated={(a) => {
+                setAppointments((prev) => prev.map((x) => (x.id === a.id ? a : x)));
+              }}
+              onOpenComanda={handleOpenComanda}
+              currentDate={currentDate}
+              onEmptySlotClick={openNewAppointment}
+              barbershopName={barbershopName}
+              mode="member"
+            />
+          </Card>
+        ) : appointments.length === 0 ? (
+          <EmptyState
+            title="Nenhum agendamento para este dia"
+            description="Aproveite para descansar ou cadastre um novo agendamento."
+            icon={
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+            }
+            action={
+              <Button type="button" variant="primary" size="sm" onClick={() => openNewAppointment()}>
+                + Novo Agendamento
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-3">
+            {/* Active appointments */}
+            {appointments
+              .filter((a) => !["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
+              .map((a) => (
+                <AppointmentCard
+                  key={a.id}
+                  appointment={a}
+                  onStatusChange={handleStatusChange}
+                  onCheckoutSuccess={() => fetchAppointments(currentDate)}
+                  onFeedback={setFeedback}
+                />
+              ))}
+            {/* Completed / terminal */}
+            {appointments.filter((a) => ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
+              .length > 0 && (
+              <div className="pt-2">
+                <p className="label text-text-muted mb-2">
+                  Finalizados ({completed})
+                </p>
+                <div className="space-y-3">
+                  {appointments
+                    .filter((a) => ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status))
+                    .map((a) => (
+                      <AppointmentCard
+                        key={a.id}
+                        appointment={a}
+                        onStatusChange={handleStatusChange}
+                        onCheckoutSuccess={() => fetchAppointments(currentDate)}
+                        onFeedback={setFeedback}
+                      />
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </PageShell>
+    </>
   );
 }
 
@@ -854,19 +928,19 @@ export default function AgendaPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-8 max-w-2xl mx-auto">
-          <div className="h-12 rounded-xl bg-stone-900/40 animate-pulse mb-6" />
-          <div className="grid grid-cols-4 gap-3 mb-6">
+        <PageShell className="space-y-6">
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-16 rounded-xl bg-stone-900/40 animate-pulse" />
+              <Skeleton key={i} className="h-20 w-full rounded-xl" />
             ))}
           </div>
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-32 rounded-xl bg-stone-900/40 animate-pulse" />
+              <Skeleton key={i} className="h-32 w-full rounded-xl" />
             ))}
           </div>
-        </div>
+        </PageShell>
       }
     >
       <AgendaContent />

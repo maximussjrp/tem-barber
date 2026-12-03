@@ -1,7 +1,8 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { PaymentModal } from "@/components/admin/comanda/PaymentModal";
+import { TitleDetailModal } from "@/components/admin/financial/TitleDetailModal";
 import { todayIsoBR, shiftDateISO, formatDateBR } from "@/lib/time-utils";
 
 describe("UX1.2 PaymentModal Effective Date UI Tests", () => {
@@ -193,5 +194,255 @@ describe("UX1.2 PaymentModal Effective Date UI Tests", () => {
       { method: "PIX", amount: "100.00", paidAt: yesterday },
     ]);
     expect(options.paidAt).toBe(yesterday);
+  });
+
+  it("TC-G2-07/08/09: apagar a data no atendimento do mesmo dia exibe erro explícito, não faz fallback silencioso e oferece ação consciente 'Usar data de hoje'", () => {
+    const onPayMock = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <PaymentModal
+        remainingTotal={100}
+        busy={false}
+        canBackdatePayment={true}
+        serviceDate={today}
+        onPay={onPayMock}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alterar data do recebimento/i }));
+    const dateInput = screen.getByLabelText(/Data efetiva do recebimento/i) as HTMLInputElement;
+
+    // Usuário apaga a data
+    fireEvent.change(dateInput, { target: { value: "" } });
+
+    // Regra crítica: NÃO substitui silenciosamente por hoje
+    expect(dateInput.value).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent(/Informe a data do recebimento/i);
+    expect(screen.getByRole("button", { name: /Confirmar e Finalizar/i })).toBeDisabled();
+    expect(onPayMock).not.toHaveBeenCalled();
+
+    // Ação consciente para restaurar hoje
+    fireEvent.click(screen.getByRole("button", { name: /Usar data de hoje/i }));
+    expect(dateInput.value).toBe(today);
+    expect(screen.queryByText(/Informe a data do recebimento/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Confirmar e Finalizar/i })).not.toBeDisabled();
+  });
+
+  it("TC-G2-06: data futura exibe erro explícito e bloqueia confirmação", () => {
+    const futureDate = "2099-12-31";
+    render(
+      <PaymentModal
+        remainingTotal={100}
+        busy={false}
+        canBackdatePayment={true}
+        serviceDate={today}
+        onPay={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alterar data do recebimento/i }));
+    const dateInput = screen.getByLabelText(/Data efetiva do recebimento/i) as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: futureDate } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/não pode ser no futuro/i);
+    expect(screen.getByRole("button", { name: /Confirmar e Finalizar/i })).toBeDisabled();
+  });
+
+  it("FIX-G2.1-03: resumo inferior exibe 'Data não informada', 'Data inválida (futura)', data retroativa e mantém alerta ao ocultar seletor", () => {
+    render(
+      <PaymentModal
+        remainingTotal={100}
+        busy={false}
+        canBackdatePayment={true}
+        serviceDate={today}
+        onPay={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alterar data do recebimento/i }));
+    const dateInput = screen.getByLabelText(/Data efetiva do recebimento/i) as HTMLInputElement;
+
+    // 1. Vazio -> resumo mostra "Data não informada" (nunca "Hoje")
+    fireEvent.change(dateInput, { target: { value: "" } });
+    expect(screen.getByText("Data não informada")).toBeInTheDocument();
+
+    // Ocultar seletor com data inválida mantém alerta visível
+    fireEvent.click(screen.getByRole("button", { name: /Ocultar alteração de data/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Informe a data do recebimento/i);
+    expect(screen.getByRole("button", { name: /Usar data de hoje/i })).toBeInTheDocument();
+
+    // Reabrir seletor e testar data futura
+    fireEvent.click(screen.getByRole("button", { name: /Alterar data do recebimento/i }));
+    const reopenedInput = screen.getByLabelText(/Data efetiva do recebimento/i) as HTMLInputElement;
+    fireEvent.change(reopenedInput, { target: { value: "2099-12-31" } });
+    expect(screen.getAllByText(/Data inválida \(futura\)/i).length).toBeGreaterThanOrEqual(1);
+
+    // 3. Retroativa válida -> resumo mostra data + "(Retroativo)"
+    fireEvent.change(reopenedInput, { target: { value: yesterday } });
+    expect(screen.getByText(`${formatDateBR(yesterday)} (Retroativo)`)).toBeInTheDocument();
+  });
+
+  it("FIX-G2.1-03: botão 'Usar data de hoje' respeita busy=true durante submissão", () => {
+    const { rerender } = render(
+      <PaymentModal
+        remainingTotal={100}
+        busy={false}
+        canBackdatePayment={true}
+        serviceDate={today}
+        onPay={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alterar data do recebimento/i }));
+    fireEvent.change(screen.getByLabelText(/Data efetiva do recebimento/i), { target: { value: "" } });
+
+    rerender(
+      <PaymentModal
+        remainingTotal={100}
+        busy={true}
+        canBackdatePayment={true}
+        serviceDate={today}
+        onPay={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: /Usar data de hoje/i })).toBeDisabled();
+  });
+});
+
+describe("FIX-G2.1-04 — TitleDetailModal Baixa Financeira (Cenários A–I)", () => {
+  const today = todayIsoBR();
+  const yesterday = (() => {
+    const [y, m, d] = today.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d - 1));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  })();
+
+  const mockDetail = {
+    id: "title-rec-1",
+    barbershopId: "b-1",
+    kind: "RECEIVABLE",
+    title: "Mensalidade QA",
+    description: null,
+    originalAmount: "150.00",
+    issuedOn: `${today}T00:00:00.000Z`,
+    dueOn: `${today}T00:00:00.000Z`,
+    cancelledAt: null,
+    cancelReason: null,
+    category: { id: "cat-1", code: "01.01", name: "Serviços", classification: "REVENUE" },
+    derivedStatus: "OPEN",
+    settledPrincipal: "0.00",
+    outstandingPrincipal: "150.00",
+    activeSettlements: [],
+    settlements: [],
+    events: [],
+  };
+
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(global, "fetch") as unknown as ReturnType<typeof vi.spyOn>;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("A–G: data vazia permanece vazia, exibe alerta, bloqueia envio, bloqueia futura e restaura hoje via ação explícita", async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockDetail,
+    } as Response);
+
+    render(
+      <TitleDetailModal
+        isOpen={true}
+        titleId="title-rec-1"
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        leafCategories={[]}
+      />
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Dar Baixa \/ Quitar/i }));
+
+    const dateInput = screen.getByLabelText(/Data do Recebimento/i) as HTMLInputElement;
+    const submitBtn = screen.getByRole("button", { name: /Confirmar Baixa/i });
+
+    // A, B, C, D: apagar data -> permanece vazia, exibe alerta, bloqueia botão e não envia POST
+    fireEvent.change(dateInput, { target: { value: "" } });
+    expect(dateInput.value).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent(/Informe a data do recebimento/i);
+    expect(submitBtn).toBeDisabled();
+
+    // E: data futura -> bloqueada com alerta
+    fireEvent.change(dateInput, { target: { value: "2099-12-31" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/não pode ser futura/i);
+    expect(submitBtn).toBeDisabled();
+
+    // F, G: ação explícita "Usar data de hoje" restaura corretamente
+    fireEvent.click(screen.getByRole("button", { name: /Usar data de hoje/i }));
+    expect(dateInput.value).toBe(today);
+    expect(submitBtn).not.toBeDisabled();
+
+    const postCalls = fetchSpy.mock.calls.filter((c: unknown[]) => String(c[0]).includes("/settlements"));
+    expect(postCalls.length).toBe(0);
+  });
+
+  it("H & I: envia settledOn com a data civil escolhida e mantém proteção contra duplo envio", async () => {
+    let resolvePost: (val: Response) => void = () => {};
+    fetchSpy.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/settlements") && init?.method === "POST") {
+        return new Promise((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => mockDetail,
+      } as Response);
+    });
+
+    render(
+      <TitleDetailModal
+        isOpen={true}
+        titleId="title-rec-1"
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        leafCategories={[]}
+      />
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Dar Baixa \/ Quitar/i }));
+    const dateInput = screen.getByLabelText(/Data do Recebimento/i) as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: yesterday } });
+
+    const submitBtn = screen.getByRole("button", { name: /Confirmar Baixa/i });
+    fireEvent.click(submitBtn);
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      const postCalls = fetchSpy.mock.calls.filter(
+        (c: unknown[]) =>
+          String(c[0]).includes("/settlements") &&
+          (c[1] as RequestInit | undefined)?.method === "POST"
+      );
+      expect(postCalls.length).toBe(1);
+      const body = JSON.parse(String((postCalls[0][1] as RequestInit | undefined)?.body));
+      expect(body.settledOn).toBe(yesterday);
+    });
+
+    resolvePost({
+      ok: true,
+      status: 201,
+      json: async () => ({ settlement: { id: "s-1" } }),
+    } as Response);
   });
 });

@@ -1,4 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { Dialog } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/Button";
+import { Divider } from "@/components/ui/Divider";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface CheckoutContextType {
   comanda: {
@@ -30,8 +34,7 @@ interface Appointment {
 }
 
 /**
- * DECISION #3, #18, #19: Checkout modal with payment methods grid
- * Desktop: modal centered, Mobile: bottom sheet
+ * Checkout modal do profissional migrado para o Tem Barber Premium Design System.
  */
 export function CheckoutModal({
   appointment,
@@ -49,204 +52,274 @@ export function CheckoutModal({
   const [submitting, setSubmitting] = useState(false);
   const [selectedMethod, setSelectedMethod] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
+  const requestSeqRef = useRef(0);
 
   const loadContext = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
+    setContext(null);
     setError(null);
     try {
       const res = await fetch(`/api/member/agenda/${appointment.id}/checkout`);
+      if (requestSeqRef.current !== seq) return;
       if (res.ok) {
         const ctx = await res.json();
+        if (requestSeqRef.current !== seq) return;
         setContext(ctx);
       } else {
-        const err = await res.json();
+        const err = await res.json().catch(() => ({}));
         setError(err.message || "Erro ao carregar checkout.");
       }
+    } catch {
+      if (requestSeqRef.current !== seq) return;
+      setError("Falha de conexão ao carregar checkout.");
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [appointment.id]);
 
   useEffect(() => {
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedMethod("");
+      setContext(null);
+      setError(null);
       loadContext();
+    } else {
+      requestSeqRef.current += 1;
+      setContext(null);
+      setError(null);
+      setSelectedMethod("");
+      setLoading(false);
     }
   }, [isOpen, loadContext]);
 
+  const handleSafeClose = () => {
+    if (submitting || submitLockRef.current) return;
+    onClose();
+  };
+
   const handlePayNow = async () => {
+    if (submitLockRef.current || loading || !context) return;
     if (!selectedMethod) {
       setError("Selecione o método de pagamento.");
       return;
     }
+    setError(null);
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       await onFinalize("pay_now", selectedMethod);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao finalizar atendimento.");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleLeaveForCash = async () => {
+    if (submitLockRef.current || loading || !context) return;
+    setError(null);
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       await onFinalize("leave_for_cash");
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao finalizar atendimento.");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   if (!isOpen) return null;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/40 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <div
-        className="w-full md:max-w-md bg-stone-900 border border-stone-800 shadow-xl rounded-t-2xl md:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
+  const footerContent =
+    !loading && context ? (
+    <div className="flex flex-col gap-2 w-full">
+      {context.canPayNow ? (
+        <>
+          <Button
+            type="button"
+            variant="success"
+            size="md"
+            onClick={handlePayNow}
+            isLoading={submitting}
+            disabled={submitting}
+            className="w-full font-semibold"
+          >
+            {submitting
+              ? "Finalizando..."
+              : `Receber R$ ${parseFloat(context.comanda.remainingTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} e finalizar`}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleLeaveForCash}
+            disabled={submitting}
+            className="w-full"
+          >
+            {submitting ? "Finalizando..." : "Concluir e deixar para o caixa"}
+          </Button>
+        </>
+      ) : (
+        <Button
+          type="button"
+          variant="success"
+          size="md"
+          onClick={handleLeaveForCash}
+          isLoading={submitting}
+          disabled={submitting}
+          className="w-full font-semibold"
+        >
+          {submitting ? "Finalizando..." : "Finalizar atendimento"}
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={handleSafeClose}
+        disabled={submitting}
+        className="w-full"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-800">
-          <h2 className="text-lg font-bold text-stone-100">Finalizar Atendimento</h2>
-          <button onClick={onClose} className="text-stone-500 hover:text-stone-300 text-2xl leading-none">
-            ×
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="max-h-[70vh] overflow-y-auto px-6 py-4 space-y-4">
-          {loading ? (
-            <p className="text-sm text-stone-400 text-center py-8">Carregando...</p>
-          ) : error ? (
-            <p className="text-sm text-red-400 text-center py-8">{error}</p>
-          ) : context ? (
-            <>
-              {/* Client */}
-              <div>
-                <p className="text-xs uppercase text-stone-600 font-semibold tracking-wider mb-2">Cliente</p>
-                <p className="text-sm font-semibold text-stone-100">{appointment.customer.name}</p>
-              </div>
-
-              {/* Items */}
-              {context.items.length > 0 && (
-                <div>
-                  <p className="text-xs uppercase text-stone-600 font-semibold tracking-wider mb-2">Itens</p>
-                  <div className="space-y-1">
-                    {context.items.map((item) => (
-                      <div key={item.description} className="flex justify-between text-xs text-stone-400">
-                        <span className="truncate">
-                          {item.description}
-                          {Number(item.quantity) > 1 && ` x${item.quantity}`}
-                        </span>
-                        <span className="shrink-0">
-                          R$ {parseFloat(item.unitPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Totals */}
-              <div className="border-t border-stone-800 pt-3 space-y-1 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-stone-400">Total:</span>
-                  <span className="font-semibold text-stone-100">
-                    R$ {parseFloat(context.comanda.total).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-stone-400">Já pago:</span>
-                  <span className="text-amber-400">
-                    R$ {parseFloat(context.comanda.paidTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-                <div className="flex justify-between font-bold text-base">
-                  <span className="text-stone-300">Restante:</span>
-                  <span className="text-emerald-400">
-                    R$ {parseFloat(context.comanda.remainingTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-              </div>
-
-              {/* Payment Methods Grid (DECISION #12, #18) */}
-              {context.canPayNow && (
-                <div>
-                  <p className="text-xs uppercase text-stone-600 font-semibold tracking-wider mb-2">Método de Pagamento</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { value: "CASH", label: "Dinheiro" },
-                      { value: "PIX", label: "Pix" },
-                      { value: "DEBIT", label: "Débito" },
-                      { value: "CREDIT", label: "Crédito" },
-                    ].map((method) => (
-                      <button
-                        key={method.value}
-                        onClick={() => setSelectedMethod(method.value)}
-                        className={`p-2 rounded-lg border text-xs font-semibold transition-colors ${
-                          selectedMethod === method.value
-                            ? "border-emerald-500 bg-emerald-900/30 text-emerald-300"
-                            : "border-stone-700 bg-stone-950/50 text-stone-400 hover:border-stone-600"
-                        }`}
-                      >
-                        {method.label}
-                      </button>
-                    ))}
-                  </div>
-
-                </div>
-              )}
-
-              {error && <p className="text-xs font-semibold text-red-400">{error}</p>}
-            </>
-          ) : null}
-        </div>
-
-        {/* Actions */}
-        {context && (
-          <div className="border-t border-stone-800 px-6 py-4 space-y-2 bg-stone-950">
-            {context.canPayNow ? (
-              <>
-                <button
-                  onClick={handlePayNow}
-                  disabled={submitting}
-                  className="w-full rounded-lg bg-emerald-600 text-stone-950 font-bold py-2.5 hover:bg-emerald-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-                >
-                  {submitting
-                    ? "Finalizando..."
-                    : `Receber R$ ${parseFloat(context.comanda.remainingTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} e finalizar`}
-                </button>
-                <button
-                  onClick={handleLeaveForCash}
-                  disabled={submitting}
-                  className="w-full rounded-lg border border-stone-700 text-stone-300 font-semibold py-2.5 hover:bg-stone-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-                >
-                  {submitting ? "Finalizando..." : "Concluir e deixar para o caixa"}
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={handleLeaveForCash}
-                disabled={submitting}
-                className="w-full rounded-lg bg-emerald-600 text-stone-950 font-bold py-2.5 hover:bg-emerald-500 transition-colors disabled:opacity-50 text-sm"
-              >
-                {submitting ? "Finalizando..." : "Finalizar atendimento"}
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              disabled={submitting}
-              className="w-full rounded-lg border border-stone-700 text-stone-300 font-semibold py-2.5 hover:bg-stone-800 transition-colors disabled:opacity-50 text-sm"
-            >
-              Cancelar
-            </button>
-          </div>
-        )}
-      </div>
+        Cancelar
+      </Button>
     </div>
+  ) : !loading && error ? (
+    <div className="flex flex-col gap-2 w-full">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={handleSafeClose}
+        className="w-full"
+      >
+        Fechar
+      </Button>
+    </div>
+  ) : undefined;
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleSafeClose}
+      title="Finalizar Atendimento"
+      description={appointment.customer.name}
+      isCritical={submitting}
+      footer={footerContent}
+      className="max-w-md"
+    >
+      <div className="space-y-4">
+        {loading ? (
+          <div className="space-y-3 py-4">
+            <Skeleton className="h-5 w-1/2" />
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ) : context ? (
+          <>
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-danger/30 bg-danger-subtle p-3 text-xs font-medium text-danger"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* Items */}
+            {context.items.length > 0 && (
+              <div>
+                <p className="label text-text-muted mb-2">Itens</p>
+                <div className="space-y-1.5 rounded-lg border border-border-subtle bg-surface-raised p-3">
+                  {context.items.map((item, idx) => (
+                    <div key={`${item.id ?? item.description}-${idx}`} className="flex justify-between gap-2 text-xs text-text-secondary">
+                      <span className="truncate">
+                        {item.description}
+                        {Number(item.quantity) > 1 && ` x${item.quantity}`}
+                      </span>
+                      <span className="shrink-0 font-medium text-text-primary">
+                        R$ {parseFloat(item.unitPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <Divider />
+
+            {/* Totals */}
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Total:</span>
+                <span className="font-semibold text-text-primary">
+                  R$ {parseFloat(context.comanda.total).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Já pago:</span>
+                <span className="text-warning font-medium">
+                  R$ {parseFloat(context.comanda.paidTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex justify-between font-bold text-base pt-1">
+                <span className="text-text-primary">Restante:</span>
+                <span className="text-success">
+                  R$ {parseFloat(context.comanda.remainingTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+
+            {/* Payment Methods Grid */}
+            {context.canPayNow && (
+              <div>
+                <p className="label text-text-muted mb-2">Método de Pagamento</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { value: "CASH", label: "Dinheiro" },
+                    { value: "PIX", label: "Pix" },
+                    { value: "DEBIT", label: "Débito" },
+                    { value: "CREDIT", label: "Crédito" },
+                  ].map((method) => (
+                    <button
+                      key={method.value}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setError(null);
+                        setSelectedMethod(method.value);
+                      }}
+                      className={`min-h-[44px] p-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                        selectedMethod === method.value
+                          ? "border-brand bg-brand-subtle text-brand"
+                          : "border-border-subtle bg-surface-raised text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      }`}
+                    >
+                      {method.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        ) : error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-danger/30 bg-danger-subtle p-4 text-xs font-medium text-danger text-center"
+          >
+            {error}
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }

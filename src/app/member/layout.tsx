@@ -11,7 +11,7 @@ export default async function MemberLayout({
   const subtitle = barbershop?.city ? barbershop.city : "Painel Profissional";
 
   return (
-    <div className="flex flex-col lg:flex-row min-h-screen bg-stone-950">
+    <div className="flex flex-col lg:flex-row min-h-screen bg-background text-text-primary">
       <MemberNav
         barbershopName={barbershop.name}
         barbershopLogo={barbershop.logoUrl}
@@ -20,7 +20,7 @@ export default async function MemberLayout({
         avatarUrl={member.user.avatarUrl}
         role={role}
       />
-      <main className="flex-1 lg:ml-64 min-h-screen overflow-x-hidden">
+      <main className="flex-1 lg:ml-64 min-h-screen overflow-x-hidden pt-[57px] lg:pt-0 pb-6">
         {children}
       </main>
     </div>
