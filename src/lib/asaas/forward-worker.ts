@@ -514,6 +514,8 @@ export async function runAsaasForwardWorker(options?: {
 
 /**
  * Reenvio manual autorizado e auditado de eventos em DEAD_LETTER ou NEEDS_RECONCILIATION.
+ * Nunca permite ignorar conflitos de titularidade (CONFLICT / OWNERSHIP_CONFLICT / DISPUTE)
+ * nem eventos sem asaasEventId valido.
  */
 export async function requeueOutboxEventForManualRetry(params: {
   outboxId: string;
@@ -522,9 +524,40 @@ export async function requeueOutboxEventForManualRetry(params: {
   now?: Date;
 }): Promise<{ requeued: boolean; reason?: string }> {
   const now = params.now ?? new Date();
+  const existing = await prisma.asaasWebhookForwardOutbox.findUnique({
+    where: { id: params.outboxId },
+    select: {
+      id: true,
+      asaasEventId: true,
+      targetSystem: true,
+      status: true,
+      lastReceiptStatus: true,
+      lastError: true,
+    },
+  });
+
+  if (!existing) {
+    return { requeued: false, reason: "NOT_ELIGIBLE_OR_NOT_FOUND" };
+  }
+
+  if (!existing.asaasEventId) {
+    return { requeued: false, reason: "MISSING_EVENT_ID_CANNOT_BE_REQUEUED" };
+  }
+
+  const errUpper = (existing.lastError || "").toUpperCase();
+  if (
+    existing.targetSystem === "CONFLICT" ||
+    existing.lastReceiptStatus === "OWNERSHIP_CONFLICT" ||
+    errUpper.includes("CONFLICT") ||
+    errUpper.includes("DISPUTE")
+  ) {
+    return { requeued: false, reason: "OWNERSHIP_CONFLICT_CANNOT_BE_REQUEUED" };
+  }
+
   const updated = await prisma.asaasWebhookForwardOutbox.updateMany({
     where: {
       id: params.outboxId,
+      targetSystem: { not: "CONFLICT" },
       status: { in: ["DEAD_LETTER", "NEEDS_RECONCILIATION", "RETRY_PENDING"] },
     },
     data: {

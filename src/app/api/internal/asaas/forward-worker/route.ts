@@ -52,7 +52,12 @@ export async function POST(request: Request) {
       reconciledBy: body.reconciledBy.trim(),
       targetSystem: "RITMOELA",
     });
-    return NextResponse.json({ ok: res.requeued, ...res }, { status: res.requeued ? 200 : 404 });
+    const statusCode = res.requeued
+      ? 200
+      : res.reason === "OWNERSHIP_CONFLICT_CANNOT_BE_REQUEUED" || res.reason === "MISSING_EVENT_ID_CANNOT_BE_REQUEUED"
+      ? 409
+      : 404;
+    return NextResponse.json({ ok: res.requeued, ...res }, { status: statusCode });
   }
 
   if (workerRunActive) {

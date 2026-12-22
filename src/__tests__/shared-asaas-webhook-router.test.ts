@@ -508,7 +508,11 @@ describe("P7.2 — Roteador Compartilhado Asaas (Tem Barber -> RitmoEla)", () =>
     // Reenvio manual auditado
     prismaMock.asaasWebhookForwardOutbox.findUnique.mockResolvedValueOnce({
       id: "outbox-dlq-1",
+      asaasEventId: "evt_dlq_1",
+      targetSystem: "RITMOELA",
       status: "DEAD_LETTER",
+      lastReceiptStatus: null,
+      lastError: "HTTP_503",
     });
     const requeue = await requeueOutboxEventForManualRetry({
       outboxId: "outbox-dlq-1",
@@ -644,5 +648,47 @@ describe("P7.2 — Roteador Compartilhado Asaas (Tem Barber -> RitmoEla)", () =>
 
     const directMetrics = await getForwardOutboxMetrics();
     expect(directMetrics.forwardEnabled).toBe(false);
+  });
+
+  it("19. G1.4: Reenvio manual bloqueia eventos com conflito de titularidade (HTTP 409) e preserva quarentena", async () => {
+    prismaMock.asaasWebhookForwardOutbox.findUnique.mockResolvedValueOnce({
+      id: "outbox-conflict-1",
+      asaasEventId: "evt_conf_1",
+      targetSystem: "CONFLICT",
+      status: "NEEDS_RECONCILIATION",
+      lastReceiptStatus: "OWNERSHIP_CONFLICT",
+      lastError: "CROSS_SYSTEM_EVENT_ID_DISPUTE",
+    });
+
+    const res = await requeueOutboxEventForManualRetry({
+      outboxId: "outbox-conflict-1",
+      reconciledBy: "owner@ritmoela.com.br",
+    });
+    expect(res).toEqual({ requeued: false, reason: "OWNERSHIP_CONFLICT_CANNOT_BE_REQUEUED" });
+    expect(prismaMock.asaasWebhookForwardOutbox.updateMany).not.toHaveBeenCalled();
+
+    // Via endpoint HTTP interno -> 409 Conflict
+    prismaMock.asaasWebhookForwardOutbox.findUnique.mockResolvedValueOnce({
+      id: "outbox-conflict-1",
+      asaasEventId: "evt_conf_1",
+      targetSystem: "CONFLICT",
+      status: "NEEDS_RECONCILIATION",
+      lastReceiptStatus: "OWNERSHIP_CONFLICT",
+      lastError: "CROSS_SYSTEM_EVENT_ID_DISPUTE",
+    });
+    const req = new NextRequest("https://app.tembarber.com.br/api/internal/asaas/forward-worker", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${WORKER_SECRET}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "REQUEUE",
+        outboxId: "outbox-conflict-1",
+        reconciledBy: "owner@ritmoela.com.br",
+      }),
+    });
+    const httpRes = await postForwardWorker(req);
+    expect(httpRes.status).toBe(409);
   });
 });
