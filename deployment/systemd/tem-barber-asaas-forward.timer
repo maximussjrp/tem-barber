@@ -1,0 +1,13 @@
+[Unit]
+Description=Run Tem Barber Shared Asaas Forward Worker every 60 seconds (with reboot recovery)
+
+[Timer]
+OnBootSec=30s
+OnCalendar=*-*-* *:*:00
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=tem-barber-asaas-forward.service
+
+[Install]
+WantedBy=timers.target

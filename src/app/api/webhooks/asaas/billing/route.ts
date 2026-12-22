@@ -1,20 +1,28 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { processAsaasWebhookPayload } from "@/lib/asaas/webhooks";
+import { routeIncomingAsaasWebhook } from "@/lib/asaas/shared-router";
+
+function timingSafeTokenMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.byteLength !== bufB.byteLength) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function POST(request: NextRequest) {
-  const tokenConfigured = process.env.ASAAS_WEBHOOK_TOKEN;
+  const tokenConfigured = process.env.ASAAS_WEBHOOK_TOKEN?.trim();
 
-  // 1. Validar se o token do webhook está configurado no ambiente do servidor
-  if (!tokenConfigured || tokenConfigured.trim().length === 0) {
+  // 1. Validar se o token do webhook está configurado no ambiente do servidor (fail-closed)
+  if (!tokenConfigured || tokenConfigured.length < 8) {
     return NextResponse.json(
       { error: "WEBHOOK_TOKEN_NOT_CONFIGURED", message: "ASAAS_WEBHOOK_TOKEN não configurado no servidor." },
       { status: 401 }
     );
   }
 
-  // 2. Validar o header asaas-access-token enviado pelo Asaas
-  const requestToken = request.headers.get("asaas-access-token");
-  if (!requestToken || requestToken !== tokenConfigured) {
+  // 2. Validar o header asaas-access-token enviado pelo Asaas em tempo constante
+  const requestToken = request.headers.get("asaas-access-token")?.trim();
+  if (!requestToken || !timingSafeTokenMatch(requestToken, tokenConfigured)) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "Token de acesso do webhook inválido ou ausente." },
       { status: 401 }
@@ -39,16 +47,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 4. Processar evento de forma idempotente
+  // 4. Rotear e persistir duravelmente ANTES de confirmar HTTP 200 ao Asaas
+  // (zero chamadas HTTP sincronas ao RitmoEla durante a recepcao)
   try {
-    const result = await processAsaasWebhookPayload(body);
+    const result = await routeIncomingAsaasWebhook(body);
+    if (!result.persisted) {
+      return NextResponse.json(
+        { ok: false, persisted: false, error: result.error ?? "WEBHOOK_PERSISTENCE_FAILED" },
+        { status: 500 }
+      );
+    }
+    if (result.routedTo === "TEM_BARBER" && result.duplicate) {
+      return NextResponse.json(
+        { ok: true, duplicate: true, eventId: result.eventId },
+        { status: 200 }
+      );
+    }
     return NextResponse.json(result, { status: 200 });
   } catch (err: unknown) {
-    console.error("[asaas/webhook] Erro inesperado no webhook:", err);
-    // Tolera exceções para responder HTTP 200 e não interromper a fila de webhooks do Asaas
+    const msg = err instanceof Error ? err.message : "UNHANDLED_WEBHOOK_ERROR";
+    console.error("[asaas/webhook] Falha antes da persistencia duravel:", msg.slice(0, 200));
     return NextResponse.json(
-      { ok: true, ignored: true, error: "UNHANDLED_WEBHOOK_ERROR" },
-      { status: 200 }
+      { ok: false, persisted: false, error: "WEBHOOK_PERSISTENCE_FAILED" },
+      { status: 500 }
     );
   }
 }
