@@ -1,0 +1,10 @@
+[Unit]
+Description=Tem Barber Shared Asaas Webhook Forward Worker (to RitmoEla)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec tem-barber-app node -e "const s=process.env.ASAAS_FORWARD_JOB_SECRET||''; fetch('http://127.0.0.1:3000/api/internal/asaas/forward-worker',{method:'POST',headers:{Authorization:'Bearer '+s,'Content-Type':'application/json'},body:'{}'}).then(async r=>{if(!r.ok){console.error('HTTP',r.status);process.exit(1);}}).catch(e=>{console.error(e.message);process.exit(1);});"
+TimeoutStartSec=45
+Nice=10

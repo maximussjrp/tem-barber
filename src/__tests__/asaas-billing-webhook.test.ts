@@ -8,6 +8,7 @@ const { prismaMock, fetchMock } = vi.hoisted(() => ({
     asaasBillingSubscription: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     asaasBillingPayment: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     asaasWebhookEvent: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    asaasWebhookForwardOutbox: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     plan: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     tenantSubscription: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     $transaction: vi.fn((cb: any) => cb(prismaMock)),
@@ -31,6 +32,9 @@ describe("PR #27 — Webhook Asaas Billing", () => {
     globalThis.fetch = fetchMock;
 
     prismaMock.asaasBillingPayment.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.asaasWebhookForwardOutbox.findFirst.mockResolvedValue(null);
+    prismaMock.asaasWebhookForwardOutbox.findUnique.mockResolvedValue(null);
+    prismaMock.asaasWebhookForwardOutbox.create.mockResolvedValue({ id: "outbox-mock-1", status: "NEEDS_RECONCILIATION", targetSystem: "UNKNOWN" });
     prismaMock.asaasBillingPayment.findUnique.mockImplementation(async ({ where }: { where: { asaasPaymentId: string } }) => ({
       asaasPaymentId: where.asaasPaymentId,
       asaasSubscriptionId: "sub_asaas_1",
@@ -885,6 +889,9 @@ describe("PR #27 — Webhook Asaas Billing", () => {
 
     it("12, 13 & 14. New TenantSubscription receives correct planId, planName and monthlyPrice from AsaasBillingSubscription contract", async () => {
       prismaMock.asaasBillingPayment.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.asaasWebhookForwardOutbox.findFirst.mockResolvedValue(null);
+    prismaMock.asaasWebhookForwardOutbox.findUnique.mockResolvedValue(null);
+    prismaMock.asaasWebhookForwardOutbox.create.mockResolvedValue({ id: "outbox-mock-1", status: "NEEDS_RECONCILIATION", targetSystem: "UNKNOWN" });
       prismaMock.asaasBillingPayment.findMany.mockResolvedValue([]);
       prismaMock.asaasBillingPayment.findUnique.mockResolvedValue({
         asaasPaymentId: "pay_109",
@@ -1045,7 +1052,7 @@ describe("PR #27 — Webhook Asaas Billing", () => {
     });
 
     it("21. AsaasBillingPayment update persists a newly supplied payment.subscription into asaasSubscriptionId", async () => {
-      prismaMock.asaasBillingPayment.findUnique.mockResolvedValueOnce(null);
+      prismaMock.asaasBillingPayment.findUnique.mockResolvedValue(null);
       prismaMock.asaasWebhookEvent.findFirst.mockResolvedValue(null);
       prismaMock.barbershop.findUnique.mockResolvedValue({ id: "shop-1" });
       prismaMock.asaasWebhookEvent.create.mockResolvedValue({ id: "wh-pers" });
